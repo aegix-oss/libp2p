@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="850" viewBox="0 0 1100 850" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="550" y="32.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">路径验证与 Shared IO 通道发布时序</text>
+<rect x="40" y="75" width="260" height="65" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<rect x="420" y="75" width="260" height="65" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<rect x="800" y="75" width="260" height="65" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="170" y="105.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="bold" fill="#10a64a">P2P Engine</text>
+<text x="550" y="105.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="bold" fill="#10a64a">Shared IO</text>
+<text x="930" y="105.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="bold" fill="#202124">Application</text>
+<line x1="170" y1="140" x2="170" y2="590" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<line x1="550" y1="140" x2="550" y2="523" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<line x1="930" y1="140" x2="930" y2="780" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="360" y="181" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">保活候选 / 注册探测规则</text>
+<line x1="170" y1="208" x2="550" y2="208" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="208" x2="540.1" y2="212.78" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="208" x2="540.1" y2="203.22" stroke="#64748b" stroke-width="2"/>
+<text x="360" y="240.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">通过唯一接收入口交付探测结果</text>
+<line x1="550" y1="268" x2="170" y2="268" stroke="#64748b" stroke-width="2"/>
+<line x1="170" y1="268" x2="179.9" y2="263.22" stroke="#64748b" stroke-width="2"/>
+<line x1="170" y1="268" x2="179.9" y2="272.78" stroke="#64748b" stroke-width="2"/>
+<rect x="45" y="295" width="640" height="65" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="365" y="325.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">双向验证，准备 Pending 通道路由与早到队列</text>
+<rect x="45" y="390" width="640" height="65" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="365" y="420.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">Confirm / ConfirmAck，发布通道与取消串行裁决</text>
+<text x="360" y="494.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="18" font-weight="normal" fill="#202124">结束本事务探测，保留底层接收</text>
+<line x1="170" y1="523" x2="550" y2="523" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="523" x2="540.1" y2="527.78" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="523" x2="540.1" y2="518.22" stroke="#64748b" stroke-width="2"/>
+<text x="550" y="563.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">on_traversal_succeeded(result)</text>
+<line x1="170" y1="590" x2="930" y2="590" stroke="#2563eb" stroke-width="2"/>
+<line x1="930" y1="590" x2="920.1" y2="594.78" stroke="#2563eb" stroke-width="2"/>
+<line x1="930" y1="590" x2="920.1" y2="585.22" stroke="#2563eb" stroke-width="2"/>
+<text x="550" y="614" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#2563eb">交付 DatagramChannel，事务进入 Succeeded</text>
+<rect x="720" y="665" width="340" height="100" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="890" y="690.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">外部独立执行业务握手</text>
+<text x="890" y="731" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">通过通道批量收发并单独关闭</text>
+<text x="550" y="811.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#64748b">Socket 不关闭重建；同一 Shared IO 持续服务其他事务与通道</text>
+</svg>

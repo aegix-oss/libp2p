@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1000" viewBox="0 0 1100 1000" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="550" y="32.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">P2P 穿透事务状态机</text>
+<rect x="70" y="195" width="960" height="570" rx="12" fill="#fafbfc" stroke="#64748b" stroke-width="2"/>
+<text x="845" y="272.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="bold" fill="#64748b">进行中的事务</text>
+<text x="845" y="312.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#64748b">超时、失败、取消均生效</text>
+<rect x="115" y="80" width="530" height="90" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="380" y="102.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#64748b">Idle</text>
+<text x="380" y="141" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">等待穿透任务</text>
+<rect x="115" y="250" width="530" height="90" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="380" y="272.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#64748b">Gathering</text>
+<text x="380" y="311" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">收集 NAT 信息与候选地址</text>
+<line x1="380" y1="170" x2="380" y2="250" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="250" x2="375.22" y2="240.1" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="250" x2="384.78" y2="240.1" stroke="#64748b" stroke-width="2"/>
+<rect x="115" y="375" width="530" height="90" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="380" y="397.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#64748b">Negotiating</text>
+<text x="380" y="436" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">通过外部交换控制消息</text>
+<line x1="380" y1="340" x2="380" y2="375" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="375" x2="375.22" y2="365.1" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="375" x2="384.78" y2="365.1" stroke="#64748b" stroke-width="2"/>
+<rect x="115" y="500" width="530" height="90" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="380" y="522.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#64748b">Punching</text>
+<text x="380" y="561" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">打洞、双向验证与候选确认</text>
+<line x1="380" y1="465" x2="380" y2="500" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="500" x2="375.22" y2="490.1" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="500" x2="384.78" y2="490.1" stroke="#64748b" stroke-width="2"/>
+<rect x="115" y="625" width="530" height="90" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="380" y="647.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">PathReady</text>
+<text x="380" y="686" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">路径已确认，通道路由准备完成</text>
+<line x1="380" y1="590" x2="380" y2="625" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="625" x2="375.22" y2="615.1" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="625" x2="384.78" y2="615.1" stroke="#64748b" stroke-width="2"/>
+<rect x="115" y="835" width="530" height="90" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="380" y="857.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#10a64a">Succeeded</text>
+<text x="380" y="896" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">通道已发布；穿透任务成功终态</text>
+<line x1="380" y1="715" x2="380" y2="835" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="835" x2="375.22" y2="825.1" stroke="#64748b" stroke-width="2"/>
+<line x1="380" y1="835" x2="384.78" y2="825.1" stroke="#64748b" stroke-width="2"/>
+<text x="825" y="469.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="18" font-weight="normal" fill="#e68100">验证失败可按预算重试</text>
+<line x1="645" y1="520" x2="700" y2="520" stroke="#e68100" stroke-width="2"/>
+<line x1="700" y1="520" x2="700" y2="575" stroke="#e68100" stroke-width="2"/>
+<line x1="700" y1="575" x2="645" y2="575" stroke="#e68100" stroke-width="2"/>
+<line x1="645" y1="575" x2="654.9" y2="570.22" stroke="#e68100" stroke-width="2"/>
+<line x1="645" y1="575" x2="654.9" y2="579.78" stroke="#e68100" stroke-width="2"/>
+<rect x="740" y="790" width="280" height="75" rx="12" fill="#fff3f3" stroke="#dc2626" stroke-width="2"/>
+<text x="880" y="813" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#dc2626">Failed</text>
+<text x="880" y="845.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#202124">超时 / 不可恢复错误</text>
+<rect x="740" y="890" width="280" height="75" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
+<text x="880" y="913" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#e68100">Cancelled</text>
+<text x="880" y="945.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#202124">取消 / StopAsync</text>
+<line x1="810" y1="765" x2="810" y2="790" stroke="#dc2626" stroke-width="2"/>
+<line x1="810" y1="790" x2="805.22" y2="780.1" stroke="#dc2626" stroke-width="2"/>
+<line x1="810" y1="790" x2="814.78" y2="780.1" stroke="#dc2626" stroke-width="2"/>
+<line x1="1010" y1="765" x2="1060" y2="765" stroke="#e68100" stroke-width="2"/>
+<line x1="1060" y1="765" x2="1060" y2="927" stroke="#e68100" stroke-width="2"/>
+<line x1="1060" y1="927" x2="1020" y2="927" stroke="#e68100" stroke-width="2"/>
+<line x1="1020" y1="927" x2="1029.9" y2="922.22" stroke="#e68100" stroke-width="2"/>
+<line x1="1020" y1="927" x2="1029.9" y2="931.78" stroke="#e68100" stroke-width="2"/>
+<text x="550" y="794.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="18" font-weight="normal" fill="#2563eb">原子发布通道与成功回调</text>
+<text x="385" y="964.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="18" font-weight="normal" fill="#64748b">发布与取消串行裁决；成功后 Shared IO 持续工作</text>
+</svg>

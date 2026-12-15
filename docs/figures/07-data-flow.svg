@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="930" viewBox="0 0 1200 930" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="600" y="34.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">Shared IO：一个接收入口，一个发送调度器</text>
+<rect x="30" y="90" width="1140" height="100" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
+<text x="600" y="116.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#e68100">可注入 UdpSocket 后端（同一个原生 Socket）</text>
+<text x="600" y="159.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">普通批量为基线；原生批量 / GSO / USO / GRO / URO 按能力启用</text>
+<line x1="60" y1="190" x2="60" y2="280" stroke="#10a64a" stroke-width="2"/>
+<line x1="60" y1="280" x2="55.22" y2="270.1" stroke="#10a64a" stroke-width="2"/>
+<line x1="60" y1="280" x2="64.78" y2="270.1" stroke="#10a64a" stroke-width="2"/>
+<text x="290" y="227" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#10a64a">ReceiveBatch：完整数据报 + 存储所有权</text>
+<line x1="1140" y1="280" x2="1140" y2="190" stroke="#2563eb" stroke-width="2"/>
+<line x1="1140" y1="190" x2="1144.78" y2="199.9" stroke="#2563eb" stroke-width="2"/>
+<line x1="1140" y1="190" x2="1135.22" y2="199.9" stroke="#2563eb" stroke-width="2"/>
+<text x="900" y="227" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#2563eb">SendBatch：已提交前缀 + 未提交后缀</text>
+<rect x="30" y="280" width="540" height="160" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="300" y="310.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="bold" fill="#10a64a">唯一接收循环 / DatagramDispatcher</text>
+<text x="300" y="363.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">匹配 STUN → 探测事务 → 业务通道</text>
+<text x="300" y="404" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">分组后按批次分发；每包至多交付一次</text>
+<rect x="630" y="280" width="540" height="160" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="900" y="311.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="bold" fill="#2563eb">统一 SendScheduler / Writer</text>
+<text x="900" y="362.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">控制及时 flush；业务有界排队与公平调度</text>
+<text x="900" y="404" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="20" font-weight="normal" fill="#202124">所有流量共用 writer，禁止旁路原生发送</text>
+<line x1="300" y1="440" x2="300" y2="520" stroke="#10a64a" stroke-width="2"/>
+<line x1="300" y1="520" x2="295.22" y2="510.1" stroke="#10a64a" stroke-width="2"/>
+<line x1="300" y1="520" x2="304.78" y2="510.1" stroke="#10a64a" stroke-width="2"/>
+<line x1="900" y1="520" x2="900" y2="498" stroke="#2563eb" stroke-width="2"/>
+<line x1="900" y1="478" x2="900" y2="440" stroke="#2563eb" stroke-width="2"/>
+<line x1="900" y1="440" x2="904.78" y2="449.9" stroke="#2563eb" stroke-width="2"/>
+<line x1="900" y1="440" x2="895.22" y2="449.9" stroke="#2563eb" stroke-width="2"/>
+<rect x="30" y="520" width="540" height="120" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="300" y="550" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#10a64a">STUN / Probe / Confirm</text>
+<text x="300" y="597.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">内部事务订阅；有界控制预算</text>
+<rect x="630" y="520" width="540" height="120" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="900" y="550" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#2563eb">DatagramChannel</text>
+<text x="900" y="597.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">批量接收队列 / SendBatch / CloseAsync</text>
+<text x="765" y="464.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="18" font-weight="normal" fill="#10a64a">业务接收批次</text>
+<line x1="550" y1="440" x2="550" y2="488" stroke="#10a64a" stroke-width="2"/>
+<line x1="550" y1="488" x2="1135" y2="488" stroke="#10a64a" stroke-width="2"/>
+<line x1="1135" y1="488" x2="1135" y2="520" stroke="#10a64a" stroke-width="2"/>
+<line x1="1135" y1="520" x2="1130.22" y2="510.1" stroke="#10a64a" stroke-width="2"/>
+<line x1="1135" y1="520" x2="1139.78" y2="510.1" stroke="#10a64a" stroke-width="2"/>
+<line x1="570" y1="610" x2="595" y2="610" stroke="#2563eb" stroke-width="2"/>
+<line x1="595" y1="610" x2="595" y2="415" stroke="#2563eb" stroke-width="2"/>
+<line x1="595" y1="415" x2="630" y2="415" stroke="#2563eb" stroke-width="2"/>
+<line x1="630" y1="415" x2="620.1" y2="419.78" stroke="#2563eb" stroke-width="2"/>
+<line x1="630" y1="415" x2="620.1" y2="410.22" stroke="#2563eb" stroke-width="2"/>
+<line x1="870" y1="640" x2="870" y2="710" stroke="#2563eb" stroke-width="2"/>
+<line x1="870" y1="710" x2="865.22" y2="700.1" stroke="#2563eb" stroke-width="2"/>
+<line x1="870" y1="710" x2="874.78" y2="700.1" stroke="#2563eb" stroke-width="2"/>
+<line x1="930" y1="710" x2="930" y2="640" stroke="#2563eb" stroke-width="2"/>
+<line x1="930" y1="640" x2="934.78" y2="649.9" stroke="#2563eb" stroke-width="2"/>
+<line x1="930" y1="640" x2="925.22" y2="649.9" stroke="#2563eb" stroke-width="2"/>
+<rect x="630" y="710" width="540" height="100" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="900" y="737" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#202124">外部业务协议适配器</text>
+<text x="900" y="781.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">握手 / 加密 / 可靠传输 / 连接策略</text>
+<rect x="30" y="710" width="540" height="100" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="300" y="737" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#202124">Agent 控制面</text>
+<text x="300" y="781.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">成功后结束事务，不逐包转发业务数据</text>
+<text x="600" y="868.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#64748b">缓冲区可由切片共享；队列和存储均有预算，性能与复制次数须实测</text>
+</svg>

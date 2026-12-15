@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 730" width="720" height="730" role="img" aria-labelledby="title desc">
+  <title id="title">同一 UDP socket 发往三个目的端点时的 NAT 映射</title>
+  <desc id="desc">从上到下，EIM 的三个目的共用映射，ADM 按目的 IP 分为两个映射，APDM 按目的 IP 和端口分为三个映射。示例公网 IP 相同。</desc>
+  <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#172b40}.port{font-family:Consolas,monospace;font-size:18px}.head{font-size:18px;font-weight:600}.col{font-size:14px;fill:#526677}</style>
+  <rect width="720" height="730" fill="white"/>
+  <g text-anchor="middle" class="col"><text x="105" y="23">A 的本地 socket</text><text x="377" y="23">NAT 映射的公网端口</text><text x="608" y="23">请求目的端点</text></g>
+  <g transform="translate(0 33)">
+    <rect x="4" y="0" width="712" height="221" rx="12" fill="#fbfcfe" stroke="#cbd6e0"/>
+    <text x="25" y="31" class="head">EIM · 端点无关映射</text>
+    <rect x="24" y="103" width="162" height="54" rx="7" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="105" y="136" class="port" text-anchor="middle">192.168.1.10:5000</text>
+    <path d="M186 130 L206 130 L263 70 H302 M452 70 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 66 L525 70 L517 74Z" fill="#176847"/>
+    <rect x="302" y="52" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="76" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="50" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="76" text-anchor="middle" class="port">S1:3478</text>
+    <path d="M186 130 L206 130 L263 130 H302 M452 130 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 126 L525 130 L517 134Z" fill="#176847"/>
+    <rect x="302" y="112" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="136" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="110" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="136" text-anchor="middle" class="port">S1:3479</text>
+    <path d="M186 130 L206 130 L263 190 H302 M452 190 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 186 L525 190 L517 194Z" fill="#176847"/>
+    <rect x="302" y="172" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="196" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="170" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="196" text-anchor="middle" class="port">S2:3478</text>
+  </g>
+  <g transform="translate(0 265)">
+    <rect x="4" y="0" width="712" height="221" rx="12" fill="#fbfcfe" stroke="#cbd6e0"/>
+    <text x="25" y="31" class="head">ADM · 地址依赖映射</text>
+    <rect x="24" y="103" width="162" height="54" rx="7" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="105" y="136" class="port" text-anchor="middle">192.168.1.10:5000</text>
+    <path d="M186 130 L206 130 L263 70 H302 M452 70 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 66 L525 70 L517 74Z" fill="#176847"/>
+    <rect x="302" y="52" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="76" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="50" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="76" text-anchor="middle" class="port">S1:3478</text>
+    <path d="M186 130 L206 130 L263 130 H302 M452 130 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 126 L525 130 L517 134Z" fill="#176847"/>
+    <rect x="302" y="112" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="136" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="110" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="136" text-anchor="middle" class="port">S1:3479</text>
+    <path d="M186 130 L206 130 L263 190 H302 M452 190 H522" fill="none" stroke="#96500f" stroke-width="2.4"/>
+    <path d="M517 186 L525 190 L517 194Z" fill="#96500f"/>
+    <rect x="302" y="172" width="150" height="36" rx="6" fill="#fff0dd" stroke="#96500f"/>
+    <text x="377" y="196" text-anchor="middle" class="port">:42001</text>
+    <rect x="526" y="170" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="196" text-anchor="middle" class="port">S2:3478</text>
+  </g>
+  <g transform="translate(0 497)">
+    <rect x="4" y="0" width="712" height="221" rx="12" fill="#fbfcfe" stroke="#cbd6e0"/>
+    <text x="25" y="31" class="head">APDM · 地址和端口依赖映射</text>
+    <rect x="24" y="103" width="162" height="54" rx="7" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="105" y="136" class="port" text-anchor="middle">192.168.1.10:5000</text>
+    <path d="M186 130 L206 130 L263 70 H302 M452 70 H522" fill="none" stroke="#176847" stroke-width="2.4"/>
+    <path d="M517 66 L525 70 L517 74Z" fill="#176847"/>
+    <rect x="302" y="52" width="150" height="36" rx="6" fill="#e1f3e9" stroke="#176847"/>
+    <text x="377" y="76" text-anchor="middle" class="port">:42000</text>
+    <rect x="526" y="50" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="76" text-anchor="middle" class="port">S1:3478</text>
+    <path d="M186 130 L206 130 L263 130 H302 M452 130 H522" fill="none" stroke="#96500f" stroke-width="2.4"/>
+    <path d="M517 126 L525 130 L517 134Z" fill="#96500f"/>
+    <rect x="302" y="112" width="150" height="36" rx="6" fill="#fff0dd" stroke="#96500f"/>
+    <text x="377" y="136" text-anchor="middle" class="port">:42001</text>
+    <rect x="526" y="110" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="136" text-anchor="middle" class="port">S1:3479</text>
+    <path d="M186 130 L206 130 L263 190 H302 M452 190 H522" fill="none" stroke="#275aac" stroke-width="2.4"/>
+    <path d="M517 186 L525 190 L517 194Z" fill="#275aac"/>
+    <rect x="302" y="172" width="150" height="36" rx="6" fill="#e7efff" stroke="#275aac"/>
+    <text x="377" y="196" text-anchor="middle" class="port">:42002</text>
+    <rect x="526" y="170" width="164" height="40" rx="6" fill="#eff3f7" stroke="#8c9cac"/>
+    <text x="608" y="196" text-anchor="middle" class="port">S2:3478</text>
+  </g>
+</svg>

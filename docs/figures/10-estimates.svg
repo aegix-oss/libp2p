@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="850" viewBox="0 0 1000 850" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="34.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">Shared IO 第一阶段工作量估算</text>
+<text x="500" y="82.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">普通批量 / 分发 / 生命周期 / 测试，不含平台 offload 优化</text>
+<text x="365" y="148.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Base / Context</text>
+<text x="830" y="148.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">4～6 人日</text>
+<text x="365" y="200.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Shared IO / 批量 / 通道分发</text>
+<text x="830" y="200.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">6～10 人日</text>
+<text x="365" y="252.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">STUN</text>
+<text x="830" y="252.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">3～5 人日</text>
+<text x="365" y="304.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">NAT Detector</text>
+<text x="830" y="304.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">4～6 人日</text>
+<text x="365" y="356.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Socket Pool</text>
+<text x="830" y="356.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">3～5 人日</text>
+<text x="365" y="408.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">普通 UDP 打洞</text>
+<text x="830" y="408.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">2～4 人日</text>
+<text x="365" y="460.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">单对称 NAT 打洞</text>
+<text x="830" y="460.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">4～6 人日</text>
+<text x="365" y="512.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">双 EasySym 打洞</text>
+<text x="830" y="512.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">4～6 人日</text>
+<text x="365" y="564.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Callback / Task Manager</text>
+<text x="830" y="564.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">3～5 人日</text>
+<text x="365" y="616.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">测试及稳定性验证</text>
+<text x="830" y="616.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#2563eb">12～22 人日</text>
+<rect x="30" y="680" width="940" height="90" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="500" y="720.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="29" font-weight="bold" fill="#10a64a">合计 45～75 人日 · 单人约 9～15 个工作周</text>
+<text x="500" y="809.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#64748b">设计阶段估算；真实网络迭代、性能优化与复杂协议适配另行评估</text>
+</svg>

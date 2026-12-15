@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="770" viewBox="0 0 1000 770" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="37.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">Socket 生命周期与所有权</text>
+<rect x="100" y="80" width="800" height="110" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="500" y="109.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#10a64a">SharedUdpSocket</text>
+<text x="500" y="152.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">直接持有 unique_ptr&lt;UdpSocket&gt;；统一管理收发与关闭</text>
+<line x1="500" y1="190" x2="500" y2="230" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="230" x2="495.22" y2="220.1" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="230" x2="504.78" y2="220.1" stroke="#64748b" stroke-width="2"/>
+<rect x="100" y="230" width="800" height="110" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="500" y="259.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#10a64a">Pool / Transaction</text>
+<text x="500" y="302.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">通过候选引用与路由执行 STUN、探测和双向验证</text>
+<line x1="500" y1="340" x2="500" y2="380" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="380" x2="495.22" y2="370.1" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="380" x2="504.78" y2="370.1" stroke="#64748b" stroke-width="2"/>
+<rect x="100" y="380" width="800" height="110" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="500" y="409.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#2563eb">DatagramChannel</text>
+<text x="500" y="452.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">发布后保活 Shared IO；Agent Stop 不关闭已交付通道</text>
+<line x1="500" y1="490" x2="500" y2="530" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="530" x2="495.22" y2="520.1" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="530" x2="504.78" y2="520.1" stroke="#64748b" stroke-width="2"/>
+<rect x="100" y="530" width="800" height="110" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="500" y="559.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#64748b">CloseAsync</text>
+<text x="500" y="602.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">最后一个候选 / 通道退出后，取消并排空底层 IO</text>
+<text x="500" y="696.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#64748b">关闭一个通道不影响同 Socket 的其他通道；缓冲区切片可独立保活</text>
+<text x="500" y="739.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">等待 Agent、通道和底层 IO 排空后，外部才能停止事件循环</text>
+</svg>

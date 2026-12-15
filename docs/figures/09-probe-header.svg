@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="690" viewBox="0 0 1100 690" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="550" y="33.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#202124">UDP 路径验证报文（本文定义，非 EasyTier 原版）</text>
+<rect x="30" y="90" width="1040" height="145" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="550" y="120.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#10a64a">固定头：42 字节</text>
+<text x="550" y="170.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="normal" fill="#202124">Magic 4 | Version 1 | Type 1 | Flags 2 | Length 2</text>
+<text x="550" y="213.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="24" font-weight="normal" fill="#202124">Transaction ID 16 | Session Token 16</text>
+<line x1="550" y1="235" x2="550" y2="280" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="280" x2="545.22" y2="270.1" stroke="#64748b" stroke-width="2"/>
+<line x1="550" y1="280" x2="554.78" y2="270.1" stroke="#64748b" stroke-width="2"/>
+<rect x="30" y="280" width="1040" height="155" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="550" y="312.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">按 Type 解析负载：24 字节</text>
+<text x="550" y="361.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Probe / Ack：path_id 8 + challenge / echo_challenge 16</text>
+<text x="550" y="404.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Confirm / ConfirmAck：path_id 8 + selection_nonce / echo 16</text>
+<rect x="30" y="480" width="1040" height="130" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
+<text x="550" y="510" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#e68100">完整报文 66 字节；网络字节序；严格校验类型和长度</text>
+<text x="550" y="559.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">Token 由已认证的外部消息关联；路径验证不能代替业务身份认证</text>
+<text x="550" y="648.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">确认可重传且幂等；不保证两端同时成功，业务握手仍须处理超时</text>
+</svg>

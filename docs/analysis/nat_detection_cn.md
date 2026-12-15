@@ -1,0 +1,1222 @@
+# UDP NAT 类型检测源码解析：一轮探测怎样得到 Symmetric
+
+同一轮检测里，三个目标都显示 `mapping=Unknown`，为什么最后能输出 `NAT=Symmetric`？新端口又恰好比原端口大 1，为什么没有判成 `SymmetricEasyInc`？
+
+**这两个问题分别由不同的代码决定。** `Summarize` 比较同一 Socket 访问不同目标时得到的公网映射，确定映射是否依赖目的地。`ApplyExtra` 判断新 Socket 的端口能否与原样本比较。前一个结论成立，后一个仍可能缺少依据。
+
+下文沿 [nat_detect](../../examples/nat_detect/main.cc#L205) 的执行顺序，先跟踪一个目标，再把它放回整轮数据。想先了解 NAT 映射和入站过滤，可以先读 [STUN 地址探测与 UDP 打洞原理](stun_and_udp_hole_punching_cn.md)。
+
+**代码阅读说明**　代码块中的中文 `//` 注释是本文补充的解析，放在对应语句上方。点击代码块上方的文件链接可查看未加注释的实现。行号按源文件计算。
+
+| 阅读路线 | 关注的问题 |
+|---|---|
+| [1 实测输出](#output) → [2 入口与调度](#entry) | 五个名字怎样变成五行结果？为什么多个目标共用一个 Socket？ |
+| [3 Binding](#binding) → [4 过滤](#filtering) → [5 映射](#mapping) | 一条回复怎样成为有效映射？过滤、映射和步长各需要哪些请求？ |
+| [6 汇总](#summary) → [7 补测](#extra) → [8 分类](#classification) | 哪些证据可以合并？补测能改变什么？最后执行哪个返回分支？ |
+| [9 复核与调试](#debug) | 如何在本地重现分支、下断点、检查缓存？ |
+
+<a id="output"></a>
+
+## 1. 先明确这轮检测要解释什么
+
+在 Windows 工程根目录执行以下命令。无参数运行会访问默认的五个公网 STUN 服务。
+
+```powershell
+cmake -S . -B build/m2 -DP2P_BUILD_EXAMPLES=ON
+cmake --build build/m2 --config Release --target nat_detect
+.\build\m2\examples\Release\nat_detect.exe
+```
+
+下面整理了 2026-12-15 本机 Windows Release 第一轮输出。用 L 表示本机实际 IPv4 地址，P1、P2、P3 表示不同公网 IP，端口保留实测值。表中每一行只列主目标的初始映射。
+
+| 输入目标 | 本轮实际请求目标 | 本地端点 | 服务器看到的客户端 | mapping | filtering |
+|---|---|---|---|---|---|
+| 211.159.178.231:8489 | 211.159.178.231:8489 | L:63730 | P1:3142 | Unknown | Unknown |
+| stun.225284.xyz | 43.228.79.100:3478 | L:63730 | P1:11764 | Unknown | Unknown |
+| 47.115.208.211:11010 | 47.115.208.211:11010 | — | timeout | — | — |
+| stun.miwifi.com | 111.206.174.3:3478 | L:63730 | P2:40308 | APDM | APDF |
+| stun.chat.bilibili.com | 180.76.162.88:3478 | L:63730 | P1:48415 | Unknown | Unknown |
+
+```text
+Valid targets: 4/5 distinct response endpoints=7
+Multiple public IPs; no shared port trend.
+Extra socket -> 211.159.178.231:8489 local=L:52719 mapped=P1:3143
+mapping=APDM filtering=APDF NAT=Symmetric allocation=Unknown stride=0 allocation_confidence=0
+```
+
+这里的 `Unknown` 有三个不同的作用范围。先在 [Run 的输出循环](../../examples/nat_detect/main.cc#L149) 找到变量来自哪里。
+
+[main.cc · L149–152](../../examples/nat_detect/main.cc#L149-L152)
+
+```cpp
+// 按请求目标的原始顺序显示，包括超时项。回包先后不会改变下标。
+for (size_t i = 0; i < result.probe_results.size(); i++) {
+  // probe 引用第 i 个目标的整条记录，包含初次回复和复核状态。
+  auto& probe = result.probe_results[i];
+  // v 只描述这个目标。此处的 Unknown 不能代表整轮检测失败。
+  auto& v = probe.nat_info;
+  // labels[i] 是输入的名字，target 是此次 DNS 解析后实际访问的端点。
+  std::cout << labels[i] << " (" << probe.target.ToString() << ") ";
+```
+
+循环结束后，程序换了一个引用。
+
+[main.cc · L165–169](../../examples/nat_detect/main.cc#L165-L169)
+
+```cpp
+// 跳出逐目标循环后，读取 Summarize 汇总并经补测修正的结果。
+auto& n = result.nat_info;
+// 分子只算仍有映射的主目标，分母包括已发起探测但超时的目标。
+std::cout << "Valid targets: " << result.valid_target_count << "/"
+          << result.probe_results.size()
+  // 备用端点也可能成功回包，所以 4 个有效目标可以对应 7 个不同来源。
+          << " distinct response endpoints=" << result.distinct_source_count
+          << '\n';
+```
+
+| 表达式 | 保存什么 | 可能同时成立的情况 |
+|---|---|---|
+| `probe.initial_binding` | 初次 Binding 的原始结果 | 初次成功，稍后复核失败，仍能查到原始消息 |
+| `probe.nat_info`，即上面的 `v` | 单个目标当前可用的证据 | `mapped` 有值，但该行无法单独判定 `mapping` |
+| `result.nat_info`，即上面的 `n` | 整轮共同结论 | `mapping` 仍可为 Unknown，但已确认 `destination_dependent` |
+| `n.allocation` | 端口分配模式、步长、置信值 | 能判为对称型，却无法预测下一次分配的方向 |
+
+最后一行调用的是 [`n.Type()`](../../examples/nat_detect/main.cc#L194)。它会按当前字段计算枚举并转换成字符串。要解释这个结果，先看 `result.probe_results` 中每一行是怎样创建的。
+
+<a id="entry"></a>
+
+## 2. 从 main 到 ProbeNatBehavior，谁负责哪一步？
+
+![检测流程从左上角开始，横向完成准备工作，向下依次执行过滤、映射和汇总，最后按需补测并输出 NAT 类型。](figures/nat_detection_flow.svg)
+
+### 2.1 为何只输入一个名字也会调用多目标重载？
+
+[main](../../examples/nat_detect/main.cc#L205) 先安装 INFO 级控制台日志，再选择服务列表，用 `Executor::Run` 启动一次 `Run` 协程。无参数时使用 [五个默认服务](../../examples/nat_detect/main.cc#L24)。`--easytier` 模式从 `stun.easytier.cn` 的 TXT 记录最多取 16 项，再加上小米和随机选出的 bilibili 或 hitv。传入普通地址参数时，整份默认列表被替换。
+
+[Run](../../examples/nat_detect/main.cc#L101) 按输入顺序解析 IPv4 地址。每个名字随机选取一个解析结果，再按 IP 和端口去重。成功时同时追加 `targets` 与 `labels`，两者的下标一一对应。解析失败和重复地址不占位置。进入探测后才发生的超时则保留位置，所以首轮最后一行的分母仍是 5。
+
+[main.cc · L134–144](../../examples/nat_detect/main.cc#L134-L144)
+
+```cpp
+// 通配地址允许系统根据路由选择出口。端口 0 让系统分配一个本地端口。
+// 所有主目标共用这一个 Socket，避免把换本地端口造成的差异归给 NAT。
+auto io = SharedUdpSocket::Open(e, {base::IpAddress::Any4(), 0}, {},
+                                std::make_shared<PendingBudget>());
+// Open 会在失败位置记录 ERROR，示例只负责停止执行器。
+if (!io.ok()) {
+  e.Stop();
+  co_return;
+}
+// 先保存关闭完成事件。释放最后一个 Socket 引用后仍可等待底层关闭完成。
+auto closed_event = (*io)->closed_event();
+// 这里可能打印 0.0.0.0。真正的收包地址要等 Binding 回复到达后才知道。
+std::cout << "Primary socket: " << (*io)->local().ToString() << std::endl;
+// targets 是地址向量，即使只有一个元素，也会返回逐目标记录。
+auto result = co_await DetectNatType(*io, std::move(targets));
+// demo 只需要结果值，主动释放 Socket。要用原端口继续通信的业务应保留它。
+io->reset();
+co_await *closed_event;
+```
+
+这里的 `*io` 是主 Socket 的共享指针，`targets` 的类型是 `std::vector<Address>`。C++ 在编译时根据第二个参数的类型选择重载，运行时的元素数量不参与选择。
+
+| 调用路径 | 主探测之后做什么 | 调用方得到什么 |
+|---|---|---|
+| [单个 Address](../../p2p/nat/nat_detector.cc#L403) → [Measure](../../p2p/nat/nat_detector.cc#L322) | 把一个地址包装为向量，调用 `ProbeNatBehavior`，取 `result.nat_info` | `NatInfo` |
+| [地址向量](../../p2p/nat/nat_detector.cc#L367) → `ProbeNatBehavior` | 保留逐行结果，按条件尝试第二个 Socket | `NatDetectionResult` |
+
+因此即使执行 `nat_detect.exe stun.miwifi.com`，demo 仍能打印逐行证据。只有一个主目标时，后面的 `valid_target_count < 2` 会阻止额外 Socket 补测。单台服务若支持多个回复端点，仍可能完成映射与过滤分类。
+
+### 2.2 多个请求怎样保证来自同一个本地端口？
+
+进入多目标重载，先读下面的代码。后面的补测暂时留到第 7 节。
+
+[nat_detector.cc · L371–375](../../p2p/nat/nat_detector.cc#L371-L375)
+
+```cpp
+// 按值捕获共享指针 s 和首轮超时 ms。每次 ask 都在同一个主 Socket 上执行。
+Probe ask = [s, ms](Address t, unsigned change, Address expected) {
+  // t 指定请求去向，expected 指定谁能回包。换源测试故意让二者不同。
+  return Bind(s, t, change, expected, ms);
+};
+// 将地址列表和调用方法交给探测算法。此处返回的是补测前的整轮结果。
+auto result =
+    co_await ProbeNatBehavior(std::move(targets), std::move(ask), net);
+```
+
+`Probe` 是一个[可调用对象类型](../../p2p/nat/nat_detector.h#L142)。闭包按值保存同一个 `s` 和首轮等待时间 `ms`，每次调用 `ask` 都把它们传给 `Bind`。代码只移动了目标向量和可调用对象，没有为每台服务重新绑定端口。否则端口变化可能来自本机换了 Socket，无法归因于访问目标变化。
+
+把 `ask(t, change, expected)` 读成一句话就容易理解后面的协议流程。**把请求发给 t，要求服务器按 change 换源，只接受 expected 发来的匹配响应。** 普通请求的第一个和第三个参数相同，过滤测试中它们可以不同。
+
+### 2.3 为什么所有目标都要等最慢的 Filter？
+
+[ProbeNatBehavior](../../p2p/nat/nat_detector.cc#L289) 用 `base::Clock::Get()->Now()` 记录开始时间，保存网络代次，再过滤没有端口或地址未初始化的输入。这里再次去重，保证直接调用库的业务代码也能得到一致结果。没有有效输入就返回空的 `NatDetectionResult`。
+
+[nat_detector.cc · L304–319](../../p2p/nat/nat_detector.cc#L304-L319)
+
+```cpp
+// 一次性分配槽位。后面协程持有元素引用，执行期间不再扩容。
+result.probe_results.resize(targets.size());
+std::vector<Task> filters, mappings;
+for (size_t i = 0; i < targets.size(); ++i) {
+  // 每个目标只写自己的槽位，避免异步返回打乱目标和结果的对应关系。
+  auto& probe = result.probe_results[i];
+  probe.target = targets[i];
+  // 复制开始时间与网络代次。之后该行的映射、过滤字段独立更新。
+  probe.nat_info = result.nat_info;
+  // 传入完整目标列表，Filter 才能发现备用地址是否被其他主请求提前访问。
+  filters.push_back(Filter(probe, ask, targets));
+}
+// 第一道等待。任何一行还在试换源回复时，都不能主动访问备用端点。
+co_await coro::allOf(std::move(filters));
+// No active traffic to OTHER-ADDRESS until every filter has finished.
+for (auto& probe : result.probe_results) {
+  // Map 读取本行初始回复中的 OTHER-ADDRESS，无备用地址的行会直接返回。
+  mappings.push_back(Map(probe, ask));
+}
+// 第二道等待。每一行都完成映射探测或提前返回后，才知道哪些映射仍有效。
+co_await coro::allOf(std::move(mappings));
+// 汇总只执行一次，将有效行的证据写入 result.nat_info。
+Summarize(result);
+co_return result;
+```
+
+先看数据如何传递，再看两处等待。
+
+- `resize` 一次性分配所有 [StunProbeResult](../../p2p/nat/nat_detector.h#L148)。协程拿到的是对应槽位的引用。回包先后顺序不改变行号，超时的行也不会挤掉下一行。
+- `probe.nat_info = result.nat_info` 是一次复制。各行继承相同的开始时间和网络代次，各自修改自己的 `NatInfo`。直到 `Summarize` 才把它们合到一起。
+- 第一处 `allOf` 等所有过滤测试结束。假设要验证尚未联系过的 B:q 能否回包，若另一个协程先向 B:q 发包，NAT 可能已经放行它。此时收到回复就无法说明原来的过滤条件。
+- 第二处 `allOf` 保证所有映射测试和必要的复核已经结束。若提前汇总，稍后被撤销的映射就可能进入分类。
+
+这也是为什么调用方最好提供新 Socket。这里的等待只能约束本次检测内部的发包顺序，无法撤销此前业务流量已经建立的状态。下文的 `coro` 是实现文件内的 `namespace coro = base::coro;`。
+
+<a id="binding"></a>
+
+## 3. 从一次 ask 到一条有效的 STUN 回复
+
+### 3.1 先分清四个地址
+
+跟进第一个 [Filter](../../p2p/nat/nat_detector.cc#L128)。先执行到 `co_await`，看清它需要什么结果。
+
+[nat_detector.cc · L131–140](../../p2p/nat/nat_detector.cc#L131-L140)
+
+```cpp
+// a 是服务端主目标 A:p，后面的换源请求仍然发给它。
+auto a = probe.target;
+// n 是当前探测行的引用，修改 n 就会更新 probe.nat_info。
+auto& n = probe.nat_info;
+// change=0 请求普通 Binding，要求 A:p 自己回复，建立基准映射 M0。
+probe.initial_binding = co_await ask(a, 0, a);
+// 没有 M0 就无法判断后续映射是否变化。保留原始失败信息供 demo 输出。
+if (!probe.initial_binding.message ||
+    !probe.initial_binding.message->mapped) {
+  co_return;
+}
+// local 来自本机收包元数据，mapped 来自服务器视角，两者要分开保存。
+n.local = probe.initial_binding.local;
+n.mapped = probe.initial_binding.message->mapped;
+// 只有收到并校验通过的来源才计入统计，单纯发出请求不计数。
+probe.response_sources.push_back(a);
+```
+
+把第一轮第一行代入。`ask(a, 0, a)` 发普通 Binding，请求和期望回复都使用 `211.159.178.231:8489`。
+
+| 地址 | 第一行的值 | 何时读到 |
+|---|---|---|
+| 请求目标 `target` | 211.159.178.231:8489 | 发送前由 `probe.target` 给出 |
+| 实际回复来源 `d.peer` | 211.159.178.231:8489 | 收包时与 `expected` 比较 |
+| 本地端点 `*d.info.local_address` | L:63730 | 收包元数据，写入 `Reply::local` |
+| 公网映射 `m->mapped` | P1:3142 | 从回复内容解码，表示服务器看到的客户端 |
+
+这解释了两个容易混淆的打印值。`Primary socket: 0.0.0.0:63730` 是本机通配绑定，`local=L:63730` 是这一包实际到达的本地端点。`mapped=P1:3142` 则由服务器报告。判定端口是否保留时比较 63730 和 3142，服务器的 8489 不参加这个比较。
+
+### 3.2 同一端口上有多笔请求，哪一笔能拿走这份回复？
+
+[Bind](../../p2p/stun/stun.cc#L39) 为每笔事务生成随机 ID，编码一次请求。它先通过 [RegisterPacketHandler](../../p2p/core/shared_udp_socket.cc#L106) 注册优先级为 100 的处理器，再开始发送。[DispatchPackets](../../p2p/core/shared_udp_socket.cc#L132) 跳过截断或缺少本地目的地址的包，再按优先级尝试匹配。某笔事务返回 `true` 后，本包分发结束。若 STUN 事务均未认领该包，轮到优先级为 0 的业务通道时，[DispatchChannel](../../p2p/core/shared_udp_socket.cc#L184) 会按本地和远端地址对查找通道。
+
+[stun.cc · L52–63](../../p2p/stun/stun.cc#L52-L63)
+
+```cpp
+// 先比对实际 UDP 来源。请求换源时，原服务器自己回包也不合格。
+if (d.peer != expected) {
+  // false 表示本订阅者不消费该包，DispatchPackets 还能把它交给其他事务。
+  return false;
+}
+// 通过来源检查才解析报文，避免把其他协议的数据当成 STUN 结果。
+auto m = Decode(d.payload);
+// 同一服务器可以并发处理多笔事务，必须用 ID 匹配当前请求。
+// 响应若声明了来源，还要核对声明值。映射 IP 的地址族也应与预期来源一致。
+if (!m || !m->response || m->id != id ||
+    (m->origin && m->origin != expected) ||
+    m->mapped->host().family() != expected.host().family()) {
+  return false;
+}
+// Decode 保证成功响应有映射，DispatchPackets 保证收包元数据有本地端点。
+result->reply = {m, *d.info.local_address};
+// 先写完 reply 再唤醒协程，否则恢复执行时可能读到未完成的结果。
+result->ready.trigger();
+// 当前事务已接收该包，停止向后分发。
+return true;
+```
+
+按代码次序，第一关比较实际来源。第二关验证消息类型、事务 ID、可选的 `RESPONSE-ORIGIN` 和映射地址族。第三步把消息与本地端点一起保存，再触发事件恢复等待中的协程。
+
+例如两笔事务同时发向 A:p，响应乱序到达。两者都能通过来源检查，只有 ID 相同的订阅者会触发 `ready`。另一个返回 `false`，让同一个数据报继续匹配其他订阅者。[Reordered 测试](../../tests/m2.cc#L372) 可用于跟踪这条路径。
+
+`m->mapped` 是可选值，为什么这里能直接取地址族？约束来自 [Decode](../../p2p/stun/codec.cc#L59)。它先检查报头长度、Magic Cookie 和消息类型，从偏移 8 复制 12 字节事务 ID，再逐项解析属性。
+
+[codec.cc · L105–109](../../p2p/stun/codec.cc#L105-L109)
+
+```cpp
+// out 绑定到将要写入的字段。普通地址先存 plain，XOR 地址直接写 m.mapped。
+// 0x802b 表示回复来源，0x802c 表示可用于后续探测的备用地址。
+auto& out = t == 1        ? plain
+            : t == 32     ? m.mapped
+            : t == 0x802b ? m.origin
+                          : m.other;
+// 端口位于属性值偏移 2 处。只有 XOR 地址需要与 Cookie 高 16 位异或还原。
+auto port = Get(b, p + 2) ^ (t == 32 ? 0x2112 : 0);
+```
+
+`t == 32` 表示 XOR-MAPPED-ADDRESS。端口用 Cookie 高 16 位 `0x2112` 还原，地址按[逐字节异或逻辑](../../p2p/stun/codec.cc#L90)还原。`plain` 暂存普通 MAPPED-ADDRESS。解析完成时执行以下检查。
+
+[codec.cc · L120–127](../../p2p/stun/codec.cc#L120-L127)
+
+```cpp
+// Prefer XOR-MAPPED-ADDRESS regardless of the order of the two attributes.
+// 两种属性可能按任意顺序出现。只有没有 XOR 地址时才采用普通地址。
+if (!m.mapped) {
+  m.mapped = plain;
+}
+// 请求可以不带映射。成功响应缺少映射就不能作为探测结果。
+if (m.response && !m.mapped) {
+  return {};
+}
+// 到达这里的响应已满足 Bind 访问 m->mapped 的前置条件。
+return m;
+```
+
+因此两种映射属性同时出现时优先使用 XOR 结果。成功响应若没有任何可用映射，`Decode` 返回空值，前面的 `!m` 已经挡住它。这个保证对真实 `Bind` 成立。自行给 `ProbeNatBehavior` 注入测试探针时，也要保证有消息的成功回复携带映射，因为后面的 `Map` 会直接解引用。
+
+### 3.3 为什么发送失败和超时会走不同分支？
+
+[stun.cc · L71–82](../../p2p/stun/stun.cc#L71-L82)
+
+```cpp
+// 最多发送三次，包含首发。每次复用同一份编码报文和事务 ID。
+for (int i = 0; i < 3; i++) {
+  // 提交发送失败时立即结束。空 Reply 的 timeout 默认为 false。
+  if (!Send(*io, target, bytes, result).ok()) {
+    co_return Reply{};
+  }
+  // 回复或失败事件与计时器竞争。计时器先到时，本轮等待结束，事务仍可重试。
+  co_await coro::anyOf(
+      result->ready.get(),
+  // ms 左移 i 位，默认等待窗口依次是 300、600、1200 毫秒。
+      io->executor().WaitFor(base::TimeDelta::FromMilliseconds(ms << i)));
+  // 事件既可能表示成功，也可能表示异步发送或接收失败。两者都停止重试。
+  if (result->failed || result->reply.message) {
+    co_return result->reply;
+  }
+}
+// 只有三轮等待都没得到结果才标记超时。Filter 会据此决定是否试下一种换源。
+co_return Reply{{}, {}, true};
+```
+
+同一笔事务的重试复用编码后的请求和事务 ID。默认 `ms=300`，三次等待分别为 300、600、1200 ms。三次都没有匹配回复才到达结尾的 `timeout=true`。约 2.1 秒是单笔事务的等待总和，整轮可能有多笔串行事务。
+
+| `Bind` 返回值 | 典型原因 | `Filter` 接下来能做什么 |
+|---|---|---|
+| 有消息 | 收到匹配响应 | 读取映射，按当前测试要求比较 |
+| 无消息且 `timeout=true` | 三次等待均结束 | 如果正在做换源实验，可以进入下一项排查 |
+| 无消息且 `timeout=false` | 无效输入、随机数生成失败、发送失败等 | 缺少有效测量，不能据此判定过滤规则 |
+
+回到 `Filter`，初次请求失败就直接返回。成功后才写入 `local`、`mapped` 和第一个来源。至此只知道“这台服务器看见了我”，还不知道“别的地址能否主动给我发包”。这正是下一步要测的内容。
+
+<a id="filtering"></a>
+
+## 4. Filter 如何在不主动联系备用地址的前提下测试过滤？
+
+从这里开始，选取 [Models](../../tests/m2.cc#L91) 循环中的 `Model{3, 3, 1}` 作为一条能完整跟踪的样本。公网 demo 没有输出每次备用端点响应的内容。**第 4、5 节的端口来自测试模型，第 6 节再回到公网实测**。
+
+### 4.1 从初次响应构造四个端点
+
+[测试模型](../../tests/m2.cc#L50) 的主目标是 `192.0.2.1:3478`，返回的 `OTHER-ADDRESS` 是 `192.0.2.2:3479`。分别记作 A:p 和 B:q。[Alternate](../../p2p/nat/nat_detector.cc#L119) 要求备用 IP、端口都与主目标不同，且地址族相同。满足这三个条件，才能组合出下面的对照组。
+
+| 服务端地址 | p = 3478 | q = 3479 |
+|---|---|---|
+| A = 192.0.2.1 | `a` = A:p，初始目标 | `aq` = A:q，只换端口 |
+| B = 192.0.2.2 | `bp` = B:p，只换 IP | `b` = B:q，IP 和端口都换 |
+
+如果服务器没有返回可用的 `other`，`Filter` 和 `Map` 都会跳过后续行为探测。初次的 `n.mapped` 已写入，仍可以在第 6 节与其他服务器的映射比较。
+
+### 4.2 已经分了两个阶段，为什么还要检查 targets？
+
+[nat_detector.cc · L144–151](../../p2p/nat/nat_detector.cc#L144-L151)
+
+```cpp
+// Alternate 已验证 b 与 a 的 IP 和端口都不同，而且地址族相同。
+auto b = *probe.initial_binding.message->other;
+// 用主 IP 和备用端口拼出 A:q，稍后用它单独测试端口限制。
+Address aq(a.host(), b.port());
+// Another primary can open the filter for this alternate even on timeout.
+// 另一个目标即便最终超时，它发出的请求也可能已经改变 NAT 的放行状态。
+for (auto endpoint : targets) {
+  // 联系 B 的任意端口可能放行整个 B。联系 A:q 则可能专门放行这个端点。
+  if (endpoint.host() == b.host() || endpoint == aq) {
+    // 只跳过本行的换源判断。初始映射仍然保留，后面仍可执行 Map。
+    co_return;
+  }
+}
+```
+
+第一次 `allOf` 只能阻止 `Map` 抢先发送。假如用户同时把 B:p 配成另一台主目标，它自己的 `Filter` 一上来就会向 B:p 发包。对于只按来源 IP 放行的设备，这可能已经允许 B:q 回包。哪怕 B:p 本身超时，出站动作也已发生。
+
+所以代码对 B 比较整个主机地址，防止向 B 的任何端口发包干扰实验。对 A 只检查准确的 A:q，因为客户端本来就必须联系 A:p。命中条件后退出的是当前行的过滤测试，后面仍然可以单独执行 `Map`。[目标冲突测试](../../tests/m2.cc#L205) 验证此时过滤保持 Unknown。
+
+### 4.3 为什么先传 6，再传 2？
+
+[nat_detector.cc · L154–171](../../p2p/nat/nat_detector.cc#L154-L171)
+
+```cpp
+// 目的地始终是 A:p。掩码 6 同时切换 IP 与端口，期望从 B:q 收到回复。
+auto both = co_await ask(a, 6, b);
+// 回复还必须报告同一个 M0，才能把成功归因于原映射允许新来源。
+if (both.message && both.message->mapped == n.mapped) {
+  probe.response_sources.push_back(b);
+  // 未主动联系 B:q 也能收到其回复，记为来源无关过滤 EIF。
+  n.filtering = FilteringBehavior::EndpointIndependent;
+} else if (both.timeout) {
+  // 只有前一步超时才走到这里。掩码 2 只换端口，期望 A:q 回复。
+  auto port = co_await ask(a, 2, aq);
+  if (port.message && port.message->mapped == n.mapped) {
+    probe.response_sources.push_back(aq);
+    // 换 IP 超时，但同 IP 换端口成功，记为地址相关过滤 ADF。
+    n.filtering = FilteringBehavior::AddressDependent;
+  } else if (port.timeout) {
+    // Two timeouts can also mean the path went away. Require a fresh
+    // primary reply with the original mapping before inferring APDF.
+    // 两次换源超时也可能是路径中断。向原目标做一次不换源的对照请求。
+    auto check = co_await ask(a, 0, a);
+    // 原目标仍能回复且 M0 未变，才推断 IP 和端口都受限。否则保持 Unknown。
+    if (check.message && check.message->mapped == n.mapped) {
+      // 这里记录的是过滤行为 APDF，尚未对映射是否依赖目标作出结论。
+      n.filtering = FilteringBehavior::AddressPortDependent;
+    }
+  }
+}
+```
+
+这里的 6 和 2 是 CHANGE-REQUEST 的位标志。对照本项目的 [StunServer::Start](../../p2p/stun/stun.cc#L116) 可以直接算出期望来源。服务端按 `[A:p, A:q, B:p, B:q]` 放置四个 Socket，用 `i ^ (m->change >> 1)` 选择回复 Socket。向 A:p 发包时 `i=0`。
+
+| 调用 | 掩码右移一位 | 实际发往 | 期望来自 | 要回答的问题 |
+|---|---:|---|---|---|
+| `ask(a, 0, a)` | 0 | A:p | A:p | 主路径和初始映射是否可用？ |
+| `ask(a, 6, b)` | 3 | A:p | B:q | 从未主动联系过的 IP 能回包吗？ |
+| `ask(a, 2, aq)` | 1 | A:p | A:q | 已联系的 IP 换端口能回包吗？ |
+
+注意三次请求的第一项都是 `a`。此时客户端没有主动访问 B:q 或 A:q。再看两个 `else if`，它们明确要求 `timeout`。如果收到的消息携带了不同映射，当前比较不成立，同时也没有超时，代码会保留 Unknown，不会继续往更严格的类别推断。
+
+```mermaid
+sequenceDiagram
+    participant L as 主 Socket
+    participant A as A:p
+    participant B as B:q
+    participant Q as A:q
+    L->>A: 普通 Binding
+    A-->>L: M0 和 OTHER-ADDRESS B:q
+    L->>A: CHANGE-REQUEST 6，换 IP 和端口
+    alt B:q 回复且映射仍为 M0
+        B-->>L: EIF
+    else 第一项超时
+        L->>A: CHANGE-REQUEST 2，只换端口
+        alt A:q 回复且映射仍为 M0
+            Q-->>L: ADF
+        else 第二项也超时
+            L->>A: 普通 Binding 复核
+            A-->>L: 仍为 M0 才推断 APDF
+        end
+    end
+```
+
+| 过滤枚举 | 简写 | 本次探测实际看到了什么 |
+|---|---|---|
+| EndpointIndependent | EIF | 换 IP、换端口的回复成功，映射未变 |
+| AddressDependent | ADF | 上一项超时，同 IP 换端口的回复成功，映射未变 |
+| AddressPortDependent | APDF | 两次换源均超时，原目标仍能回复且映射未变 |
+
+第三类依赖超时推断。再次请求 A:p 可以排除部分主路径中断的情况，却不能排除备用路径丢包或服务端没有按要求换源。这里的 APDF 是本轮观测结论。
+
+### 4.4 手算模型的前四笔事务
+
+模型把目标匹配与回复来源匹配分开。先看决定匹配方式的代码。
+
+[m2.cc · L68–80](../../tests/m2.cc#L68-L80)
+
+```cpp
+// 模型用同一套比较规则模拟映射和过滤，两者分别传入各自的 mode。
+auto matches = [](Address x, Address y, int mode) {
+  // 1 接受任意端点，2 只比较 IP，3 比较完整的 IP 和端口。
+  return mode == 1 || (mode == 2 ? x.host() == y.host() : x == y);
+};
+// 按映射规则找到可复用的旧目标。换源实验始终发往 a，因而仍命中原项。
+auto it = std::find_if(peers.begin(), peers.end(), [&](Address p) {
+  return matches(p, target, mapping);
+});
+// 未命中时 it 等于 end，下标正好是下一项的位置。先算下标再扩容。
+auto index = it - peers.begin();
+if (it == peers.end()) {
+  peers.push_back(target);
+}
+// 再按过滤规则比较请求目标和回复来源。即使回复被挡，出站记录也已建立。
+if (!matches(target, source, filter)) {
+  // 模拟未收到匹配响应，让生产代码沿真实的 timeout 分支继续。
+  co_return Reply{{}, {}, true};
+}
+```
+
+`mapping=3` 要求访问的完整目标相同才复用映射；`filter=3` 要求回复来源与请求目标完全相同才交付。匹配失败时返回模拟超时。成功时，[端口计算式](../../tests/m2.cc#L84) 使用 `40000 + index * step`，这里 `step=1`、`expire=false`。本机固定为 `10.0.0.1:5000`，公网 IP 固定为 `203.0.113.2`。
+
+| 第几笔 | 请求 → 期望来源 | 模型的处理 | 留给下一步的证据 |
+|---:|---|---|---|
+| 1 | A:p → A:p | A:p 首次入表，下标 0 | M0 = 40000，`response_sources=[A:p]` |
+| 2 | A:p → B:q | 目标仍为 A:p，来源不匹配 | 超时，试只换端口 |
+| 3 | A:p → A:q | 目标仍为 A:p，来源不匹配 | 超时，复核主目标 |
+| 4 | A:p → A:p | 命中下标 0，仍为 40000 | `filtering=APDF` |
+
+模型中的 `peers` 记录主动访问过的目标，`probe.response_sources` 记录探测器采信的回复来源。前四笔结束时，两者恰好都只有 A:p。模型还在 [换源请求入口](../../tests/m2.cc#L62) 断言此时只联系过主目标。现在过滤证据已经固定，才可以向 B 发包，观察映射会不会变化。
+
+<a id="mapping"></a>
+
+## 5. Map 怎样区分换 IP 与换端口的影响？
+
+### 5.1 每次只改变一个条件
+
+[Map](../../p2p/nat/nat_detector.cc#L174) 复用初始响应中的 M0。若从 A:p 直接跳到 B:q，IP 和端口同时改变，看到不同映射时无法分辨是哪一项起作用。因此先去 B:p，再去 B:q。
+
+[nat_detector.cc · L183–199](../../p2p/nat/nat_detector.cc#L183-L199)
+
+```cpp
+// A:p 的基准 M0 已由 Filter 保存。现在访问 B:p，只改变目的 IP。
+auto second = co_await ask(bp, 0, bp);
+// 即使复用同一 Socket，实际收包接口也可能变化。不能把不同本地端点混在一起比较。
+if (!second.message || second.local != n.local) {
+  // 这里退出只会缺少映射子类，初始 M0 没有被清除。
+  co_return;
+}
+// Add 会按完整端点去重，避免同一个来源在多个阶段重复计数。
+Add(probe.response_sources, bp);
+// 从 B:p 改为 B:q，只改变目的端口。把这一步与上一笔比较可隔离端口的影响。
+auto third = co_await ask(b, 0, b);
+if (!third.message || third.local != n.local) {
+  co_return;
+}
+Add(probe.response_sources, b);
+// x、y 都是服务器看见的客户端地址。比较时 IP 和端口缺一不可。
+auto x = *second.message->mapped, y = *third.message->mapped;
+// 三个目的端点看到同一映射，判定 EIM。
+if (n.mapped == x && x == y) {
+  n.mapping = MappingBehavior::EndpointIndependent;
+} else if (n.mapped != x) {
+  // 进入这里已知 M0 与 x 不同。若 x 等于 y，变化只随 IP 发生，判 ADM。
+  // 若 B 上换端口又引起变化，判 APDM。M0 等于 x 但不等于 y 时两个分支都跳过。
+  n.mapping = x == y ? MappingBehavior::AddressDependent
+                     : MappingBehavior::AddressPortDependent;
+}
+```
+
+`second.local != n.local` 检查的是实际本地 IP 和端口。即便共用一个通配绑定 Socket，不同目标也可能经不同本地接口收包。若本地端点不一样，就没有保持实验条件。前两次备用探测任何一次失败，都会在此提前返回，初始映射与已经得到的过滤结论仍然保留。
+
+把 `n.mapped`、`x`、`y` 分别写成 M0、M1、M2。代码比较完整的 `Address`，下表为便于阅读假设公网 IP 相同。
+
+| M0 / M1 / M2 端口 | 命中的表达式 | 结果 | 含义 |
+|---|---|---|---|
+| 40000 / 40000 / 40000 | `M0 == M1 && M1 == M2` | EIM | EndpointIndependent，更换目的端点后映射保持一致 |
+| 40000 / 40001 / 40001 | `M0 != M1 && M1 == M2` | ADM | AddressDependent，换目标 IP 时变化，在 B 上换端口时不变 |
+| 40000 / 40001 / 40002 | `M0 != M1 && M1 != M2` | APDM | AddressPortDependent，在 B 上只换端口也发生变化 |
+| 40000 / 40000 / 40002 | 两个外层条件都不满足 | Unknown | 当前实现没有为这一组合赋值 |
+
+注意最后一行。`Map` 没有兜底的 `else`。即便 M2 不同，这个差异也不会直接写入 `destination_dependent`。汇总时仍要看有没有其他行能提供证据。
+
+### 5.2 已经得到 APDM，为什么还要发两笔请求？
+
+[nat_detector.cc · L200–216](../../p2p/nat/nat_detector.cc#L200-L216)
+
+```cpp
+// A:q 提供第四个端口样本。即便拿不到这份回复，仍要复核初始映射。
+auto fourth = co_await ask(aq, 0, aq);
+// Revisit the original target. A mapping that expired during the tests
+// could otherwise look like a destination-dependent mapping.
+// 再次访问 A:p。与第 4 笔不同，这次复核的是换目的地前后的映射稳定性。
+auto final = co_await ask(a, 0, a);
+// 无回复、本地端点变化或原映射变化，都使前面的对照失去基准。
+if (!final.message || final.local != n.local ||
+    final.message->mapped != n.mapped) {
+  // 标记复核失败，供日志区分初次超时与后续不稳定。
+  probe.unstable_binding = true;
+  n.mapping = MappingBehavior::Unknown;
+  n.filtering = FilteringBehavior::Unknown;
+  // 汇总时以 mapped 是否存在筛选行。清空它会排除整行，但保留 initial_binding。
+  n.mapped.reset();
+  co_return;
+}
+// 第四笔样本缺失或本地端点不同，只跳过端口分配分析，已复核的分类仍有效。
+if (fourth.message && fourth.local == n.local) {
+  Add(probe.response_sources, aq);
+  // 按访问顺序取四个映射。末次复核复用了旧目标，不能当作一次新分配。
+  std::array samples{*n.mapped, x, y, *fourth.message->mapped};
+  n.allocation = Analyze(n.local.port(), samples);
+}
+```
+
+继续第 4 节的同一个模型。每次普通 Binding 都要求原目标回复。
+
+| 第几笔 | 目标 | 模型下标与端口 | 本次操作的意义 |
+|---:|---|---|---|
+| 5 | B:p | 1 → 40001 | 只换目标 IP，得到 `x` |
+| 6 | B:q | 2 → 40002 | 只换目标端口，得到 `y`，暂定 APDM |
+| 7 | A:q | 3 → 40003 | 增加一个分配样本 |
+| 8 | A:p | 0 → 40000 | 重访第一个目标，验证原映射仍然有效 |
+
+第 4 笔与第 8 笔都是 `ask(a, 0, a)`，却有不同后果。第 4 笔验证两次换源超时后主路径仍然可用，失败时不给出 APDF。第 8 笔要验证此前比较的基准仍然成立，失败时会撤销这行的映射和过滤结论。
+
+[Models 的异常测试](../../tests/m2.cc#L110) 特意把这两种失败路径分开。
+
+| 场景 | 代码在哪里停下 | 后续汇总能看到什么 |
+|---|---|---|
+| `loss=true`，发往 B:p 的请求超时 | 第 5 笔提前返回 | 初始 `mapped` 还在，但只有一个回复来源时，整轮仍会判 Unknown |
+| 第 7 笔失败，第 8 笔成功（推演） | 跳过 `Analyze` | 仍可保留 APDM，缺少四样本步长 |
+| `expire=true`，第 8 笔返回 40100 | `n.mapped.reset()` | `probe.initial_binding` 中仍有最初的 40000，`probe.unstable_binding=true`，整行不参加汇总 |
+
+中间一行是按分支推导的情形。测试模型的 `expire` 只在已经访问多个目标后才给原映射加 100，因此能通过第 4 笔复核，在第 8 笔触发撤销。
+
+### 5.3 Analyze 为什么可以给出步长 +1？
+
+`Analyze` 的输入顺序是 `[M0, x, y, fourth]`，没有把第 8 笔复核端口放进去。若把回到旧目标时的 40000 也加入序列，最后一次差值就会变成 −3，破坏原本的增长规律。
+
+[nat_detector.cc · L68–83](../../p2p/nat/nat_detector.cc#L68-L83)
+
+```cpp
+// 至少三个样本才能比较两个相邻差值。只有两个端口无法判断步长是否稳定。
+if (samples.size() < 3) {
+  return {};
+}
+// 保留本地端口和保持固定步长是两个独立问题，分别累积判断。
+bool preserving = true, consistent = true;
+// 以第一个相邻差为基准，用有符号整数保留递减方向。
+int step = samples[1].port() - samples[0].port();
+for (size_t i = 0; i < samples.size(); i++) {
+  auto a = samples[i];
+  // 端口为零、IP 未初始化或跨公网 IP 时，样本不构成可比较的端口序列。
+  if (!a.port() || !a.host().IsInitialized() ||
+      a.host() != samples.front().host()) {
+    return {};
+  }
+  // 每个公网端口都必须等于本地端口。只要有一次不等，后续就不能恢复为 true。
+  preserving &= a.port() == local;
+  // i 为 0 时没有前一个样本。之后只要一次差值不等，就否定固定步长。
+  if (i && a.port() - samples[i - 1].port() != step) {
+    consistent = false;
+  }
+}
+```
+
+进入循环前先从前两个端口计算 `step`，之后的每个相邻差都与它相比。`preserving` 从 true 开始，要求**每一个**公网端口都等于本地端口。所有公网端口相同但与本地端口不同，只能说明样本间保持不变，不满足 Preserving。
+
+[nat_detector.cc · L84–97](../../p2p/nat/nat_detector.cc#L84-L97)
+
+```cpp
+// 先识别端口保留，否则所有样本都等于本地端口时会落入后面的零步长分支。
+if (preserving) {
+  return {P::Preserving, 0, 1};
+}
+// A single four-endpoint server gives too few samples to label random ports.
+// 不等步长不能直接说明随机。Map 只传四项，此时只能返回 Unknown。
+if (!consistent) {
+  return samples.size() >= 8 ? Allocation{P::Random, 0, 0} : Allocation{};
+}
+// 零步长且不保留本地端口，或步长绝对值超过 1024，都不用于方向预测。
+if (!step || std::abs(step) > 1024) {
+  return {};
+}
+// 只有正负 1 分别标记递增和递减。其他有效差值归入 FixedStride。
+// 四个样本提供三个相邻差，得到 3/5 的分数。分数上限为 1。
+return {step == 1    ? P::Incremental
+        : step == -1 ? P::Decremental
+                     : P::FixedStride,
+        step, std::min(1., (samples.size() - 1) / 5.)};
+```
+
+模型得到 `[40000,40001,40002,40003]`，相邻差为 `[1,1,1]`。四个端口与本地 5000 都不同，跳过 Preserving。步长一致且为 +1，故得到 `{Incremental, 1, 0.6}`，其中 0.6 来自 `(4−1)/5`。它是端口规律的启发式分数，不能解释为打洞成功率。
+
+- 步长 −1 对应 Decremental。其他绝对值不超过 1024 的非零固定差对应 FixedStride。+4 能给出精确步长，却不会命中后面的 EasyInc 分支。
+- 差值不一致时要有至少八个样本才返回 Random。当前 `Map` 每次只传四项，这条路径得不到 Random。端口不规则时返回 Unknown。
+- 四项中只要跨公网 IP，分析就提前结束。这里检查单个目标的四个端点。下一节还会检查不同主目标之间的公网 IP，两个检查的作用范围不同。
+
+到这里，测试模型的单行已有 `APDM / APDF / Incremental`，`response_sources` 包含 A:p、B:p、B:q、A:q。**这一行还没有决定整轮 NAT 类型。** 第二次 `allOf` 返回后，程序开始读取所有行。
+
+<a id="summary"></a>
+
+## 6. Summarize 怎样把五行证据变成一份 NatInfo？
+
+现在回到第 1 节的公网样本。`Summarize` 做两件事。先顺序读取有效行，记录观察到了什么；再判断哪些结论可以保留。把这两步分开看，才能解释为什么有的字段保留下来，有的被清除。
+
+### 6.1 五个目标、四行有效、七个来源分别怎样计数？
+
+[nat_detector.cc · L225–244](../../p2p/nat/nat_detector.cc#L225-L244)
+
+```cpp
+// 按目标顺序扫描，首个有效目标会成为所有后续比较的基准。
+for (const auto& probe : result.probe_results) {
+  // v 只读当前目标的结果。外层的 n 引用整轮 result.nat_info。
+  const auto& v = probe.nat_info;
+  // 初次失败和最终复核失败都会到这里。整行跳过，回复来源也不纳入统计。
+  if (!v.mapped) {
+    continue;
+  }
+  // 一个有效主目标只计一次，哪怕它通过四个端点回过包。
+  ++result.valid_target_count;
+  // first_host 保存服务端目标 IP，后面用它判断是否真的访问过不同主机。
+  if (!first_host) {
+    first_host = probe.target.host();
+  }
+  different_hosts |= probe.target.host() != *first_host;
+  // 各行可能共享同一个备用端点。合并时再次去重，得到跨目标的来源并集。
+  for (auto source : probe.response_sources) {
+    Add(response_sources, source);
+  }
+  // 只在第一次遇到有效映射时设置基准。后面的目标不能覆盖它。
+  if (!n.mapped) {
+    n.local = v.local;
+    n.mapped = v.mapped;
+  }
+  // 本地 IP 或端口不同，整轮比较就失去了相同的本地起点。
+  result.multiple_local_endpoints |= v.local != n.local;
+  // 只比较公网 IP。不同出口会使统一的端口趋势失去依据。
+  result.multiple_public_ips |= v.mapped->host() != n.mapped->host();
+  // 比较完整映射。P1:3142 与 P1:11764 的 IP 相同，但已足以让 changed 为真。
+  changed |= v.mapped != n.mapped;
+```
+
+这里的 `v` 是单行信息，`n` 是整轮信息。循环按 `probe_results` 的下标访问。一次 `continue` 同时跳过映射比较、来源统计和有效行计数。因此 `probe.initial_binding` 曾经成功但 `probe.nat_info.mapped` 已被复核撤销的行，也不会贡献来源。
+
+| 计数 | 本轮 | 怎样得到 |
+|---|---:|---|
+| `probe_results.size()` | 5 | 去重且合法的主目标数量，超时目标也占一行 |
+| `valid_target_count` | 4 | 到达 `++result.valid_target_count` 的行数 |
+| `distinct_source_count` | 7 | 将有效行的 `probe.response_sources` 按完整端点去重后计数 |
+
+**是否需要三台 STUN 服务器？** 这里没有固定三台的要求。第 5 节的模型只配置一个主目标，单行就能给出四个回复来源。反过来，多台只能做普通 Binding 的服务即使都返回相同映射，也可能没有过滤证据。区分 EIM、ADM、APDM 的三组比较，指三个受控目的端点，不等于三个配置项。
+
+本轮摘要能确认四行有效、来源并集有七项。`3 + 4 = 7` 是一种可能的分布。demo [打印每行时](../../examples/nat_detect/main.cc#L149) 没有输出 `probe.response_sources`，只靠这份日志无法确定每台服务分别贡献了多少项。要确认分布，在 [合并之前](../../p2p/nat/nat_detector.cc#L235) 查看每行的 `probe.target` 和 `probe.response_sources`。
+
+### 6.2 为什么第二行已足够说明映射变化，第四行才给出 APDM？
+
+第一条有效记录把 L:63730、P1:3142 写进 `n.local` 和 `n.mapped`。之后的记录始终与这条基准比较。注意三种比较粒度。
+
+- `v.local != n.local` 比较本地完整端点。本地 IP 或端口不同都会将 `multiple_local_endpoints` 置为 true。
+- `v.mapped->host() != n.mapped->host()` 只比较公网 IP。P1:11764 与 P1:3142 在这里相同。
+- `v.mapped != n.mapped` 比较公网 IP 和端口。上面这两个端点在这里不同，因此第二行使 `changed` 成为 true。
+
+再读同一轮循环的后半段。
+
+[nat_detector.cc · L245–258](../../p2p/nat/nat_detector.cc#L245-L258)
+
+```cpp
+// 单行 Unknown 表示没有得到子类证据，跳过即可，不能覆盖已有的明确结论。
+if (v.mapping != MappingBehavior::Unknown) {
+  // ADM 和 APDM 都能独立证明目的相关性，即使各主目标的初始映射恰好相同。
+  n.destination_dependent |=
+      v.mapping == MappingBehavior::AddressDependent ||
+      v.mapping == MappingBehavior::AddressPortDependent;
+  // 赋值之前比较旧值。只有两次已知结论互不一致才记录冲突。
+  mapping_conflict |=
+      n.mapping != MappingBehavior::Unknown && n.mapping != v.mapping;
+  // 先保留最近一个已知映射及其分配结果，循环结束后再统一处理冲突。
+  n.mapping = v.mapping;
+  n.allocation = v.allocation;
+}
+// 过滤证据单独合并。一行即使映射子类未知，仍然可能提供过滤结论。
+if (v.filtering != FilteringBehavior::Unknown) {
+  // 冲突标志用或赋值累积。后续出现相同结论也不会抹掉前面发现的矛盾。
+  filter_conflict |= n.filtering != FilteringBehavior::Unknown &&
+                     n.filtering != v.filtering;
+  n.filtering = v.filtering;
+}
+```
+
+`mapping` 和 `filtering` 分别判断。Unknown 不会覆盖已知结论，两个已知值冲突时先记录冲突标志，循环结束再处理。每次遇到已知映射，`allocation` 也随该行一起赋值。因此多个目标即使映射类别相同，最后一个已知映射行的分配结果也可能覆盖前一行。代码没有对多行步长取平均，也不会自动选最高置信值。
+
+把五行按顺序代入，下面是**每次循环结束时**的状态。
+
+| 本次读到的映射 | `valid_target_count` | changed | 多公网 IP | `n.destination_dependent` | `n.mapping / n.filtering` |
+|---|---:|---|---|---|---|
+| P1:3142 | 1 | 否 | 否 | 否 | Unknown / Unknown |
+| P1:11764 | 2 | 是 | 否 | 否 | Unknown / Unknown |
+| 超时 | 2 | 是 | 否 | 否 | 跳过，保持原值 |
+| P2:40308 | 3 | 是 | 是 | 是 | APDM / APDF |
+| P1:48415 | 4 | 是 | 是 | 是 | APDM / APDF |
+
+第二行结束时，`changed` 已经为真，但它还是局部变量。第四行的 APDM 直接令 `n.destination_dependent` 为真。如果第四行也只有普通映射，循环结束后仍有机会通过 `changed` 得出目的相关性。这个时间差在单步调试时很重要。
+
+### 6.3 循环结束后，先检查能否比较，再处理冲突
+
+[nat_detector.cc · L260–275](../../p2p/nat/nat_detector.cc#L260-L275)
+
+```cpp
+// 统计去重后的服务端回复来源。它可以大于有效主目标数。
+result.distinct_source_count = response_sources.size();
+// Count actual response endpoints rather than configured server names.
+// One behavior-discovery server can supply several distinct sources.
+// 来源不足两个，或实际本地端点不同，都不足以支持整轮行为分类。
+if (response_sources.size() < 2 || result.multiple_local_endpoints) {
+  // 撤销行为和趋势，但保留首个有效映射，调用方仍能显示这个公网端点。
+  n.destination_dependent = false;
+  n.mapping = MappingBehavior::Unknown;
+  n.filtering = FilteringBehavior::Unknown;
+  n.allocation = {};
+  return;
+}
+// 过滤冲突只清除过滤结论。已确认的目的相关性仍然有用。
+if (filter_conflict) {
+  n.filtering = FilteringBehavior::Unknown;
+}
+// 不同主机看到同一映射，且没有更精细的结论时，可以补出 EIM。
+// 只换同一台主机的端口不满足 different_hosts，不能靠这里推出 EIM。
+if (!changed && different_hosts && n.mapping == MappingBehavior::Unknown) {
+  n.mapping = MappingBehavior::EndpointIndependent;
+}
+```
+
+第一道门槛检查来源数与本地端点。未通过时清空行为、分配和目的相关标志，直接返回。代码没有清空基准 `mapped`。所以“拿到一个公网地址”和“知道 NAT 类型”可以有不同答案。
+
+接下来，过滤冲突只撤销过滤结论。若不同目标 IP 报告相同主映射，且当前没有已知映射类别，则补出 EIM。这里的 `different_hosts` 比较的是**请求目标的 IP**，仅同一 IP 上两个不同端口都回复，不能靠这一条推断 EIM。
+
+[nat_detector.cc · L278–286](../../p2p/nat/nat_detector.cc#L278-L286)
+
+```cpp
+// 把主目标之间的差异并入已有证据。即使不能区分 ADM 和 APDM，也能确认目的相关。
+n.destination_dependent |= changed;
+// 不同目标给出矛盾子类，或单行 EIM 与跨目标变化冲突，都要撤销细分类。
+if (mapping_conflict ||
+    (changed && n.mapping == MappingBehavior::EndpointIndependent)) {
+  // 不清除 destination_dependent。子类未知时仍可能判为 Symmetric。
+  n.mapping = MappingBehavior::Unknown;
+  n.allocation = {};
+}
+// 公网 IP 不同的端口不可混成一条序列。此处只清空分配规律，保留映射和过滤行为。
+if (result.multiple_public_ips) {
+  n.allocation = {};
+}
+```
+
+在这段代码中依次代入三个条件。
+
+1. `changed=true`，所以保留目的相关证据。即使没有服务能做四端点探测，也可以走到这里。
+2. 本轮只有一个已知映射类别 APDM，既没有已知类别冲突，也没有 EIM 与不同主映射相矛盾，故保留 APDM。若发生冲突，代码清空子类和端口规律，但保留已经确认的目的相关性。
+3. P1 与 P2 同时出现，最后一个条件清空 `allocation`。到此整轮状态为 `APDM / APDF / destination_dependent=true / allocation=Unknown`，基准仍为 P1:3142。
+
+此时主探测结束。`ProbeNatBehavior` 将 `NatDetectionResult` 返回给 `DetectNatType`。还剩一个问题，能否通过新的本地端口把 Unknown 修正为递增或递减？
+
+<a id="extra"></a>
+
+## 7. ApplyExtra 为什么没有采纳 3142 → 3143？
+
+### 7.1 先决定要不要测，再决定结果能不能用
+
+回到第 2 节暂停的多目标重载。下面是 `co_await ProbeNatBehavior(...)` 恢复执行后的第一段代码。
+
+[nat_detector.cc · L376–385](../../p2p/nat/nat_detector.cc#L376-L385)
+
+```cpp
+// 补测需要目的相关证据、至少两个有效主目标和 IPv4 本地地址。
+// 这里还没有排除多个公网 IP，是否采纳补测由 ApplyExtra 决定。
+if (!result.nat_info.destination_dependent || result.valid_target_count < 2 ||
+    !result.nat_info.local.host().IsIPv4()) {
+  // 跳过补测也会返回完整的主探测结果。
+  co_return result;
+}
+// 沿用主 Socket 的执行器和实际本地 IP，端口传 0，让系统分配另一个端口。
+auto other =
+    SharedUdpSocket::Open(s->executor(), {result.nat_info.local.host(), 0},
+                          {}, std::make_shared<PendingBudget>());
+// 新 Socket 打开失败不影响主探测，不把已经取得的有效映射改成失败。
+if (!other.ok()) {
+  co_return result;
+}
+```
+
+本轮已经确认目的相关、有四行有效，本地地址为 IPv4，三个提前返回条件均不成立。`Open` 固定的是主检测实际使用的本地 IP，端口 0 让系统分配一个新端口。于是主 Socket 为 L:63730，额外 Socket 为 L:52719。创建失败就返回已有结果。
+
+**这里还没有检查 `multiple_public_ips`。** 因此日志先打印多公网 IP 提示，随后又打印一条补测结果，完全符合当前流程。
+
+[nat_detector.cc · L386–400](../../p2p/nat/nat_detector.cc#L386-L400)
+
+```cpp
+// 在释放第二个 Socket 之前取得排空事件，稍后用它等待关闭完成。
+auto closed_event = (*other)->closed_event();
+for (auto& probe : result.probe_results) {
+  // 只向本轮有主映射的服务补测，否则缺少同目标的比较依据。
+  if (!probe.nat_info.mapped) {
+    continue;
+  }
+  // 每次尝试覆盖上一个目标。若全部失败，日志会显示最后尝试的地址。
+  result.extra_target = probe.target;
+  // 新 Socket 做普通 Binding，不重新执行整轮换源与换目的地测试。
+  auto reply = co_await Bind(*other, probe.target, 0, probe.target, ms);
+  // 无论成功还是失败，先保存这笔补测，再决定是否需要更新端口方向。
+  ApplyExtra(result, reply);
+  // 拿到消息即停止。即使 ApplyExtra 拒绝采用这份样本，也不会改问下一台。
+  if (reply.message) {
+    break;
+  }
+}
+// 释放额外 Socket 并等待排空，主 Socket 的所有权仍由调用方持有。
+other->reset();
+co_await *closed_event;
+co_return result;
+```
+
+循环按原顺序跳过无效行。每次尝试都会写入 `extra_target` 并调用 `ApplyExtra`。一旦拿到消息就停止，即使这份消息没有改变分类，也不会换下一台服务再问。全部失败时只保留最后一次尝试。最后释放额外 Socket 并等待排空；主结果的 `valid_target_count` 和 `distinct_source_count` 不会因此增加。
+
+### 7.2 看到补测日志，为什么结果仍是 Unknown？
+
+[nat_detector.cc · L329–338](../../p2p/nat/nat_detector.cc#L329-L338)
+
+```cpp
+void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
+  // 先记录补测回复。因此日志出现 P1:3143，并不代表算法采纳了它。
+  s.extra_binding = extra;
+  // n 直接引用整轮摘要。后面的分配结论会被 nat_type() 读取。
+  auto& n = s.nat_info;
+  // 主映射和补测映射都要存在，且主样本没有跨公网 IP 或本地端点。
+  // 额外 Socket 必须与主 Socket 同本地 IP、不同端口，映射也要落在同一公网 IP。
+  if (!n.destination_dependent || !extra.message || !extra.message->mapped ||
+      !n.mapped || s.multiple_public_ips || s.multiple_local_endpoints ||
+      s.valid_target_count < 2 || extra.local.host() != n.local.host() ||
+      extra.local.port() == n.local.port() ||
+      extra.message->mapped->host() != n.mapped->host()) {
+    // 首轮实测在这里因 multiple_public_ips 返回，根本没有比较 3142 与 3143 的差值。
+    return;
+  }
+```
+
+第一句先把回复放入 `s.extra_binding`，所以 demo 能打印 P1:3143。随后检查数据是否可比。本轮的 `s.multiple_public_ips` 已经为 true，函数在这里返回，**没有执行端口差值计算**。3143 只比首台服务的 3142 大 1，不能用它解释第二台的 11764、第四台的 P2:40308 和第五台的 48415。
+
+这也说明，仅凭一对端口差 1 就推断递增会漏掉两层检查。先确认是否在同一公网 IP 上，再看补测端口是否位于整组主端口区间之外。
+
+### 7.3 用一组能通过检查的样本走完剩余代码
+
+[NatDetectionModels](../../tests/m2.cc#L153) 把复杂的公网路径替换为可控返回值。看它如何构造两条普通映射。
+
+[m2.cc · L162–174](../../tests/m2.cc#L162-L174)
+
+```cpp
+// 依次构造相同、递增、递减、跨度过大四种初始端口组合。
+for (int delta : {0, 1, -1, 30}) {
+  // 故意把 a 放两次，验证重复目标不会抬高有效计数。
+  std::vector<Address> targets{a, a, b, c};
+  // 测试只替换底层收发。目标去重、证据汇总和后续分类仍走生产代码。
+  Probe ask = [&](Address t, unsigned change,
+                  Address from) -> coro::Task<Reply> {
+    // 模型只提供普通 Binding，没有备用地址，因此不应出现换源请求。
+    CHECK(change == 0 && t == from);
+    // c 模拟无响应。它要保留在 probe_results 中，但不能算作有效目标。
+    if (t == c) {
+      co_return Reply{{}, {}, true};
+    }
+    // a 固定看到 40000，b 的端口由 delta 控制，其他条件保持相同。
+    co_return response(t == a ? 40000 : 40000 + delta);
+  };
+  // 先完成主探测，不自动创建额外 Socket，便于下一步单独注入补测结果。
+  auto result = co_await ProbeNatBehavior(targets, ask, {7});
+  // 四个输入去重后有三行，排除超时的 c 后剩两个有效目标和两个回复来源。
+  CHECK(result.probe_results.size() == 3 && result.valid_target_count == 2 &&
+        result.distinct_source_count == 2);
+```
+
+向量里两个 a 合并成一项，c 超时。剩下 a、b，公网 IP 都是 `203.0.113.1`。`delta=1` 时原端口分别为 40000、40001。两行没有备用地址，无法区分 ADM 与 APDM，但 `changed=true`，因此主探测结束时 `mapping=Unknown`、`destination_dependent=true`。
+
+[测试接着调用](../../tests/m2.cc#L181) `ApplyExtra(result, response(40000 + 2 * delta, 5001))`。这次本地端口从 5000 换到 5001，额外公网端口为 40002，且公网 IP 未变。越过前置检查后，先求主映射区间。
+
+[nat_detector.cc · L339–345](../../p2p/nat/nat_detector.cc#L339-L345)
+
+```cpp
+// 用端口上下界反向初始化。第一个有效样本会同时确定最小值和最大值。
+int lo = 65535, hi = 0;
+// 只遍历有效主目标的初始映射，不把备用端点和额外 Socket 的端口算进区间。
+for (auto& probe : s.probe_results) {
+  // 被复核撤销的行没有 mapped，因此不会影响边界。
+  if (auto m = probe.nat_info.mapped) {
+    // 例如依次读到 40001 和 40000，最终区间仍为 [40000, 40001]，与遍历顺序无关。
+    lo = std::min(lo, int(m->port()));
+    hi = std::max(hi, int(m->port()));
+  }
+}
+```
+
+区间只取每行的初始映射。`Map` 阶段的 `x`、`y` 和 `fourth` 不会加入，补测端口自身也不会加入。否则它永远不可能落在区间之外。
+
+[nat_detector.cc · L349–364](../../p2p/nat/nat_detector.cc#L349-L364)
+
+```cpp
+// 仅使用跨度 1 到 15 的区间。提前返回时保留主探测已有的分配结论。
+if (hi == lo || hi - lo > 15) {
+  return;
+}
+// p 来自额外 Socket。比较对象是整组主端口的上下界，不能只看第一台服务。
+int p = extra.message->mapped->port();
+P trend = P::Unknown;
+// 高于上界 1 到 99 才支持递增。恰好高出 100 不算。
+if (p > hi && p - hi < 100) {
+  trend = P::Incremental;
+}
+// 低于下界 1 到 99 才支持递减。落在区间内部或边界时方向保持 Unknown。
+if (p < lo && lo - p < 100) {
+  trend = P::Decremental;
+}
+// 只有原先没有规律且补测给出方向时，才新增一条弱方向证据。
+if (n.allocation.kind == P::Unknown && trend != P::Unknown) {
+  // 步长填 0 表示无法给出精确差值，0.25 是方向提示的置信分数。
+  n.allocation = {trend, 0, 0.25};
+} else if (n.allocation.kind != trend) {
+  // 方向冲突或补测方向未知时清空原结论。若两次方向一致，原分数和步长不变。
+  n.allocation = {};
+}
+```
+
+对 `delta=1`，`lo=40000`、`hi=40001`，跨度为 1。`p=40002` 比上界高 1，方向是 Incremental。原先没有步长证据，于是写入 `{Incremental, 0, 0.25}`。这里 `stride=0` 表示没有测得精确步长。第 5 节用同一 Socket 连续观察四个分配结果，才得到 `stride=1`。
+
+还要区分两种看起来相似的失败。区间跨度为 0 或大于 15 时直接返回，原分配结果不变。若区间合法却算不出方向，`trend` 为 Unknown，已有的非 Unknown 结果会被最后的 `else if` 清空。已有方向与新方向一致时保留原步长和分数。
+
+| 样本来源 | 主端口区间 | 补测 | 执行结果 |
+|---|---|---:|---|
+| 测试 `delta=0` | 40000～40000 | 40000 | 无目的相关证据，提前返回 |
+| 测试 `delta=1` | 40000～40001 | 40002 | Incremental |
+| 测试 `delta=−1` | 39999～40000 | 39998 | Decremental |
+| 测试 `delta=30` | 40000～40030 | 40060 | 跨度 30，提前返回 |
+| 边界推演 | 42000～42015 | 42114 | 跨度 15 允许，超过上界 99，判递增 |
+| 边界推演 | 42000～42015 | 42115 | 偏移恰好 100，不满足严格小于 100 |
+
+至此所有可能写入 `result.nat_info` 的探测步骤都已结束。下面只读这些字段，检查它们怎样变成日志中的名称。
+
+<a id="classification"></a>
+
+## 8. 最后一个函数如何决定 NAT 类型？
+
+[Run](../../examples/nat_detect/main.cc#L194) 打印 `n.Type()` 时，[Type()](../../p2p/nat/nat_detector.cc#L41) 先调用 `nat_type()`，再将枚举转换为字符串。`NatInfo` 没有保存一个需要手动刷新的分类字符串。若程序在 `ApplyExtra` 前后分别调用 `nat_type()`，两次结果可能不同。
+
+### 8.1 先看目的相关性，再决定是否需要过滤证据
+
+[nat_detector.cc · L11–23](../../p2p/nat/nat_detector.cc#L11-L23)
+
+```cpp
+// 每次调用都读取当前字段。ApplyExtra 更新 allocation 后无需额外刷新枚举。
+NatType NatInfo::nat_type() const {
+  // 两个条件必须同时满足。只缺映射子类，但已有目的相关证据时仍可继续。
+  if (mapping == MappingBehavior::Unknown && !destination_dependent) {
+    return NatType::Unknown;
+  }
+  // 这里接收 ADM、APDM，以及子类未知但已经确认目的相关的情况。
+  if (mapping != MappingBehavior::EndpointIndependent) {
+    // 递增与递减分别给出两个方向提示。这里检查 kind，不要求已经测出精确步长。
+    if (allocation.kind == P::Incremental) {
+      return NatType::SymmetricEasyInc;
+    }
+    if (allocation.kind == P::Decremental) {
+      return NatType::SymmetricEasyDec;
+    }
+    // 普通对称型也在这里直接返回。即使已经测得 APDF，本分支也不会读取它。
+    return NatType::Symmetric;
+  }
+```
+
+第一条判断使用 `&&`。只有映射子类未知、目的相关性也未确认时，才立即返回 Unknown。第二条判断因此同时接纳 ADM、APDM，以及 `mapping=Unknown` 但 `destination_dependent=true` 的情况。
+
+| 沿用前文的样本 | 进入分支时的条件 | 返回值 |
+|---|---|---|
+| 第 1 节公网首轮 | APDM，多个公网 IP 使分配规律被清空 | **Symmetric** |
+| 第 5 节 `Model{3,3,1}` | APDM，同一 Socket 的四个端口连续递增 | **SymmetricEasyInc** |
+| 第 7 节 `delta=1` 补测前 | 子类未知，目的相关，分配规律未知 | **Symmetric** |
+| 同一份结果补测后 | 子类仍未知，目的相关，方向变为 Incremental | **SymmetricEasyInc** |
+| 第 7 节 `delta=−1` 补测后 | 子类未知，目的相关，方向为 Decremental | **SymmetricEasyDec** |
+
+第一行和第二行都有 APDF。看代码便能发现，在这条路径里根本还没有读取 `filtering`。第一次与第二次结果不同，决定因素是 `allocation.kind`。同样，FixedStride 和 Random 都会落到普通 Symmetric。
+
+### 8.2 如果多个目的地共用映射，APDF 又意味着什么？
+
+只有 EIM 能走到函数的后半段。
+
+[nat_detector.cc · L24–39](../../p2p/nat/nat_detector.cc#L24-L39)
+
+```cpp
+  // 只有映射为 EIM 才执行到这里。无法确认过滤行为时，不能继续细分锥型。
+  if (filtering == FilteringBehavior::Unknown) {
+    return NatType::Unknown;
+  }
+  // EIF 表示未主动联系过的来源也能回包。再比较 NAT 内外端点。
+  if (filtering == FilteringBehavior::EndpointIndependent) {
+    // 先比较完整端点，避免把地址和端口均未改变的情况误判为仅保留端口。
+    if (mapped == local) {
+      return NatType::OpenInternet;
+    }
+    // 完整端点不同，但客户端源端口仍相同，对应 NoPat。
+    if (mapped && mapped->port() == local.port()) {
+      return NatType::NoPat;
+    }
+    // 已确认 EIM 和 EIF，且客户端端口发生了转换，归入 FullCone。
+    return NatType::FullCone;
+  }
+  // 剩余情况只有 ADF 和 APDF。前者限制来源 IP，后者还限制来源端口。
+  return filtering == FilteringBehavior::AddressDependent
+             ? NatType::Restricted
+             : NatType::PortRestricted;
+}
+```
+
+假设本地端点为 L:5000，P 与 L 是不同 IP。沿着代码的返回顺序代入下列情况。
+
+| 过滤 | 公网映射 | 返回值 | 原因 |
+|---|---|---|---|
+| Unknown | P:42000 | Unknown | 映射相同，但缺少入站证据 |
+| EIF | L:5000 | OpenInternet | 完整端点一致，先于端口比较命中 |
+| EIF | P:5000 | NoPat | 地址改变，源端口保留 |
+| EIF | P:42000 | FullCone | 端口也改变 |
+| ADF | P:42000 | Restricted | 按来源 IP 过滤 |
+| APDF | P:42000 | PortRestricted | 按来源 IP 和端口过滤 |
+
+所以相同的 APDF，配合 EIM 得到 PortRestricted，配合 APDM 且方向未知则得到 Symmetric。两个普通目标都映射到 P:42000 时，即使能推断 EIM，也不能跳过过滤证据直接返回 FullCone。`Type()` 虽保留 `SymUdpFirewall` 的名称，当前 `nat_type()` 没有返回它的分支。
+
+```mermaid
+flowchart TD
+    A["汇总后的 NatInfo"] --> B{"映射 Unknown 且没有目的相关证据？"}
+    B -->|是| U["Unknown"]
+    B -->|否| C{"映射是 EIM？"}
+    C -->|否| D{"端口分配方向"}
+    D -->|Incremental| I["SymmetricEasyInc"]
+    D -->|Decremental| J["SymmetricEasyDec"]
+    D -->|其他| S["Symmetric"]
+    C -->|是| F{"过滤行为"}
+    F -->|Unknown| U
+    F -->|ADF| R["Restricted"]
+    F -->|APDF| T["PortRestricted"]
+    F -->|EIF| G{"公网端点等于本地端点？"}
+    G -->|是| O["OpenInternet"]
+    G -->|否| H{"端口相同？"}
+    H -->|是| N["NoPat"]
+    H -->|否| K["FullCone"]
+```
+
+### 8.3 回到 demo 的最后一行
+
+[main.cc · L194–200](../../examples/nat_detect/main.cc#L194-L200)
+
+```cpp
+// 这里读取整轮 n。前两项打印独立行为，Type() 在此刻计算最终分类。
+// 分配规律、步长和置信值单独输出，便于区分完整步长证据与补测方向提示。
+std::cout << "mapping=" << map[int(n.mapping)]
+          << " filtering=" << filter[int(n.filtering)] << " NAT=" << n.Type()
+          << " allocation=" << kinds[int(n.allocation.kind)]
+          << " stride=" << n.allocation.stride
+          << " allocation_confidence=" << n.allocation.confidence
+          << std::endl;
+// 退出码只看是否取得过有效主映射。进程成功退出时，NAT 类型仍可能是 Unknown。
+code = result.valid_target_count ? 0 : 1;
+```
+
+到这里可以逐项解释开头的结果。`mapping=APDM` 和 `filtering=APDF` 来自保留下来的已知行为。`NAT=Symmetric` 来自非 EIM 分支。`allocation=Unknown`、`stride=0`、`allocation_confidence=0` 来自跨公网 IP 后清空的分配结构，补测又提前返回。最后，退出码只看 `valid_target_count`，成功退出不能保证分类已知。
+
+再对照同一设备的第二轮记录。两轮独立开启主 Socket，不能把两次运行的端口拼成 `Analyze` 的输入。
+
+| 观察项 | 第一轮 | 第二轮 |
+|---|---|---|
+| 主 Socket | L:63730 | L:51831 |
+| 第一台服务看到的主映射 → 补测映射 | P1:3142 → P1:3143 | P1:3144 → P1:3145 |
+| bilibili 实际目标 → 映射 | 180.76.162.88:3478 → P1:48415 | 106.12.251.31:3478 → P3:63114 |
+| 有效目标 / 不同回复端点 | 4/5，7 个 | 4/5，7 个 |
+| 公网 IP 数量 | 2 | 3 |
+| 汇总 | APDM、APDF、Symmetric | APDM、APDF、Symmetric |
+
+两轮均有相邻端口，均未获得全局趋势。DNS 选择的服务器也有变化，无法仅凭这两轮定位是哪一级路由器或运营商设备做了转换。复核时可显式传入同一组数字地址，减少 DNS 变化的影响。两次一致仅说明短时复测结果一致。
+
+<a id="debug"></a>
+
+## 9. 怎样在自己的环境复核这条调用链？
+
+### 9.1 先用测试固定输入，再看公网差异
+
+在 Windows 工程根目录构建调试版本。用下面的 CTest 命令可以离线运行 M2 测试。要单步查看变量，在调试器中启动同一配置下的 `p2p_m2`，按表中的顺序设断点。
+
+```powershell
+cmake -S . -B build/m2 -DBUILD_TESTING=ON -DP2P_BUILD_EXAMPLES=ON
+cmake --build build/m2 --config Debug --target p2p_m2 nat_detect
+ctest --test-dir build/m2 -C Debug -R '^p2p_m2$' --output-on-failure
+```
+
+| 断点 | 建议观察 | 验证目的 |
+|---|---|---|
+| [Models](../../tests/m2.cc#L95) | `m == 3 && f == 3 && step == 1` | 固定第 4、5 节的目标模型 |
+| [Filter 初始回复后](../../p2p/nat/nat_detector.cc#L141) | `probe.target`、`probe.initial_binding.message->other`、`n.mapped` | 找到 A:p、B:q 和 M0 |
+| [Map 比较前](../../p2p/nat/nat_detector.cc#L194) | `n.mapped`、`x`、`y` | 核对 40000、40001、40002 |
+| [复核后](../../p2p/nat/nat_detector.cc#L215) | `samples`、`probe.response_sources` | 核对分配顺序与回复来源 |
+| [Summarize](../../p2p/nat/nat_detector.cc#L263) | `result.valid_target_count`、`response_sources`、`changed`、`n.destination_dependent` | 比较单个四端点目标与多台普通服务 |
+| [NatDetectionModels](../../tests/m2.cc#L181) | 选 `delta == 1`，单步跨过 `ApplyExtra` | 观察 `result.nat_info.allocation` 改变，主映射不变 |
+
+`Models` 和 `NatDetectionModels` 注入的是模拟探针，适合检查分类条件。要追踪真正的 UDP 收包、解码和超时，应改跑下表中的回环用例或启动 demo。模拟探针不会进入 `Bind` 的发送与等待循环。
+
+| 要验证的问题 | 阅读入口 |
+|---|---|
+| 三种映射和三种过滤组合怎样判定 | [Models](../../tests/m2.cc#L91) |
+| 普通服务、不同映射、额外端口怎样汇总 | [NatDetectionModels](../../tests/m2.cc#L153) |
+| 多目标如何复用同一个 UDP Socket | [MultiSocket](../../tests/m2.cc#L224) |
+| 乱序与重试如何处理 | [Reordered](../../tests/m2.cc#L372)、[Transactions](../../tests/m2.cc#L409) |
+| 四端点服务如何参与检测 | [Rectangle](../../tests/m2.cc#L489) |
+| 如何启动本地服务和执行更多验证 | [M2 共享 UDP、STUN 和 NAT 验收](../m2_implementation.md) |
+
+### 9.2 根据日志定位最早缺失的证据
+
+| 输出 | 先看哪里 | 能确定什么 |
+|---|---|---|
+| `DNS failed`、`duplicate` | [目标选择](../../examples/nat_detect/main.cc#L107) | 该项未作为新目标进入探测 |
+| `timeout` | [Bind 尾部](../../p2p/stun/stun.cc#L82) | 初始事务没有在等待窗口内取得匹配回复，不能单凭这一行断言 UDP 被封锁 |
+| `initial_binding failed` | [初始检查](../../p2p/stun/stun.cc#L41) 与 [发送](../../p2p/stun/stun.cc#L72) | 无有效初始映射，且没有超时标志 |
+| `unstable binding` | [最终复核](../../p2p/nat/nat_detector.cc#L203) | 回访失败、本地端点变化或初始映射失效 |
+| `Fewer than two distinct response endpoints` | [来源合并](../../p2p/nat/nat_detector.cc#L235) | 可用的实际来源不足，增加重复域名未必有效 |
+| `Mappings differ; ADM versus APDM unresolved` | [跨目标比较](../../p2p/nat/nat_detector.cc#L278) | 已有目的相关证据，精细子类仍未知 |
+| `Multiple public IPs` | [主结果清理](../../p2p/nat/nat_detector.cc#L284) 与 [补测检查](../../p2p/nat/nat_detector.cc#L332) | 不采用统一端口趋势 |
+
+### 9.3 业务中如何读取并复用结果？
+
+业务代码包含 [p2p/nat/nat_detector.h](../../p2p/nat/nat_detector.h)，链接 `P2P::nat`。调用方持有共享 Socket，`targets` 是地址向量，`context` 提供当前网络代次。先读整轮的 `nat_info`，需要定位异常时再遍历 `probe_results`。
+
+```cpp
+// 传入地址向量会保留逐目标记录。网络代次用于判断以后能否复用该结果。
+p2p::NatDetectionResult result =
+    co_await p2p::DetectNatType(socket, targets, context.id());
+// 业务分支读取枚举，日志使用名称。两者都来自同一份整轮摘要。
+const p2p::NatType type = result.nat_info.nat_type();
+const char* name = result.nat_info.Type();
+
+// 需要解释整轮结论时，按输入顺序检查每台服务留下的证据。
+for (const p2p::StunProbeResult& probe : result.probe_results) {
+  // 先判断可选映射是否存在。初次超时和复核失败时不能解引用 mapped。
+  if (probe.nat_info.mapped) {
+    // 左边是请求目标，右边是该目标看到的客户端公网映射。
+    std::cout << probe.target.ToString() << " -> "
+              << probe.nat_info.mapped->ToString() << '\n';
+  }
+}
+```
+
+如需继续使用探测时的端口，保留业务 Socket。demo 在检测结束后释放自己的主 Socket 并等待排空，只留下可打印的值。另开同端口 Socket 并不能保证仍有原来的映射。
+
+[NatCache::Store](../../p2p/nat/nat_detector.h#L129) 保存 `NatInfo` 的副本和 Socket 弱引用。[Lookup](../../p2p/nat/nat_detector.cc#L100) 要求同一个仍存活的对象、相同的非零网络代次、有效映射，以及 `detected_at ≤ now < detected_at + ttl`。时间从采样开始计算。demo 省略 `NetworkId` 使用默认零值，不会让这次结果命中业务缓存。
+
+### 对照 EasyTier 阅读
+
+| EasyTier 第 07 章的关注点 | libp2p 对应入口 | 阅读时要注意的差异 |
+|---|---|---|
+| 后台检测和快照读取 | `Run → DetectNatType` | demo 按次运行，应用自行决定何时重测 |
+| `stun_server_count` 与 `is_cone` | `Summarize` | 除回复来源与公网映射，还核对本地端点并处理行为冲突 |
+| `nat_type_udp` | `Filter → Map → NatInfo::nat_type` | 映射和过滤独立记录，过滤证据不足时保留 Unknown |
+| 额外端口方向 | `Analyze + ApplyExtra` | 分开保存同 Socket 步长证据与跨 Socket 方向提示，多公网 IP 下舍弃统一趋势 |

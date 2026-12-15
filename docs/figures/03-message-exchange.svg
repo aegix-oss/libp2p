@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="660" viewBox="0 0 1240 660" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="620" y="37.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">统一控制消息回调与外部传输</text>
+<rect x="20" y="85" width="240" height="95" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="140" y="111" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#10a64a">P2P A</text>
+<text x="140" y="153.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">产生控制消息</text>
+<line x1="140" y1="180" x2="140" y2="545" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<rect x="340" y="85" width="240" height="95" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="460" y="111" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#64748b">使用者 A</text>
+<text x="460" y="153.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">实现发送回调</text>
+<line x1="460" y1="180" x2="460" y2="545" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<rect x="660" y="85" width="240" height="95" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="780" y="111" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#64748b">使用者 B</text>
+<text x="780" y="153.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">接收并解码消息</text>
+<line x1="780" y1="180" x2="780" y2="545" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<rect x="980" y="85" width="240" height="95" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="1100" y="111" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#10a64a">P2P B</text>
+<text x="1100" y="153.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">处理远端消息</text>
+<line x1="1100" y1="180" x2="1100" y2="545" stroke="#64748b" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="300" y="210.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#2563eb">send_traversal_message</text>
+<text x="300" y="241.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#2563eb">(peer, message)</text>
+<line x1="140" y1="260" x2="460" y2="260" stroke="#2563eb" stroke-width="2"/>
+<line x1="460" y1="260" x2="450.1" y2="264.78" stroke="#2563eb" stroke-width="2"/>
+<line x1="460" y1="260" x2="450.1" y2="255.22" stroke="#2563eb" stroke-width="2"/>
+<text x="620" y="334.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#64748b">使用者编码并发送</text>
+<line x1="460" y1="370" x2="780" y2="370" stroke="#64748b" stroke-width="2"/>
+<line x1="780" y1="370" x2="770.1" y2="374.78" stroke="#64748b" stroke-width="2"/>
+<line x1="780" y1="370" x2="770.1" y2="365.22" stroke="#64748b" stroke-width="2"/>
+<text x="940" y="430.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#2563eb">HandleTraversalMessage</text>
+<text x="940" y="461.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#2563eb">(peer, message)</text>
+<line x1="780" y1="480" x2="1100" y2="480" stroke="#2563eb" stroke-width="2"/>
+<line x1="1100" y1="480" x2="1090.1" y2="484.78" stroke="#2563eb" stroke-width="2"/>
+<line x1="1100" y1="480" x2="1090.1" y2="475.22" stroke="#2563eb" stroke-width="2"/>
+<text x="620" y="582.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">选择监听 Socket 与四类发包操作共用一个回调；请求和响应使用相同接口</text>
+<text x="620" y="626.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#64748b">P2P 定义消息语义；使用者负责信令传输、编解码与对端认证</text>
+</svg>

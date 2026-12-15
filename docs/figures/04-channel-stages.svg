@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="650" viewBox="0 0 1000 650" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="37.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">P2P 路径建立与通道交付</text>
+<rect x="30" y="80" width="940" height="130" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="500" y="110.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#10a64a">阶段一：路径验证与候选确认</text>
+<text x="500" y="156.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">P2P 内部：打洞、Probe / ACK、双方确认选中的候选路径</text>
+<line x1="500" y1="210" x2="500" y2="245" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="245" x2="495.22" y2="235.1" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="245" x2="504.78" y2="235.1" stroke="#64748b" stroke-width="2"/>
+<rect x="30" y="245" width="940" height="130" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="500" y="275.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">阶段二：通道发布与交付</text>
+<text x="500" y="321.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">先准备路由与有界早到队列，确认后原子发布；接收循环不停</text>
+<line x1="500" y1="375" x2="500" y2="410" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="410" x2="495.22" y2="400.1" stroke="#64748b" stroke-width="2"/>
+<line x1="500" y1="410" x2="504.78" y2="400.1" stroke="#64748b" stroke-width="2"/>
+<rect x="30" y="410" width="940" height="130" rx="12" fill="#f5f6f8" stroke="#64748b" stroke-width="2"/>
+<text x="500" y="440.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#202124">阶段三：外部业务握手与传输</text>
+<text x="500" y="486.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">外部独立处理协议协商、身份认证和业务连接维护</text>
+<text x="500" y="592.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">穿透任务结束，Shared IO 持续工作；业务握手结果由外部处理</text>
+</svg>

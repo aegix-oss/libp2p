@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="800" viewBox="0 0 1100 800" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="550" y="32.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="28" font-weight="bold" fill="#202124">Socket 公共接口、UDP 实现与所有权</text>
+<rect x="40" y="80" width="460" height="100" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="270" y="105.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">SharedUdpSocket</text>
+<text x="270" y="148.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">std::unique_ptr&lt;UdpSocket&gt;</text>
+<rect x="600" y="80" width="460" height="100" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
+<text x="830" y="105.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">PunchCoordinator</text>
+<text x="830" y="148.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">事务与候选资源协调</text>
+<line x1="270" y1="180" x2="270" y2="330" stroke="#2563eb" stroke-width="2"/>
+<line x1="270" y1="330" x2="265.22" y2="320.1" stroke="#2563eb" stroke-width="2"/>
+<line x1="270" y1="330" x2="274.78" y2="320.1" stroke="#2563eb" stroke-width="2"/>
+<text x="395" y="241.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#2563eb">独占所有权</text>
+<line x1="830" y1="180" x2="830" y2="330" stroke="#2563eb" stroke-width="2"/>
+<line x1="830" y1="330" x2="825.22" y2="320.1" stroke="#2563eb" stroke-width="2"/>
+<line x1="830" y1="330" x2="834.78" y2="320.1" stroke="#2563eb" stroke-width="2"/>
+<text x="955" y="241.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#2563eb">依赖公共接口</text>
+<rect x="40" y="330" width="460" height="120" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="270" y="355.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#10a64a">UdpSocket</text>
+<text x="270" y="397.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">SendBatch / ReceiveBatch / 能力查询</text>
+<rect x="600" y="330" width="460" height="120" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
+<text x="830" y="355.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#10a64a">SocketPool</text>
+<text x="830" y="397.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">候选资源 / 事务 / 引用生命周期</text>
+<line x1="270" y1="450" x2="270" y2="560" stroke="#64748b" stroke-width="2"/>
+<line x1="270" y1="560" x2="265.22" y2="550.1" stroke="#64748b" stroke-width="2"/>
+<line x1="270" y1="560" x2="274.78" y2="550.1" stroke="#64748b" stroke-width="2"/>
+<text x="395" y="505.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">继承</text>
+<line x1="830" y1="560" x2="830" y2="450" stroke="#64748b" stroke-width="2"/>
+<line x1="830" y1="450" x2="834.78" y2="459.9" stroke="#64748b" stroke-width="2"/>
+<line x1="830" y1="450" x2="825.22" y2="459.9" stroke="#64748b" stroke-width="2"/>
+<text x="955" y="505.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">实现</text>
+<rect x="40" y="560" width="460" height="110" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
+<text x="270" y="587.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#e68100">Socket</text>
+<text x="270" y="631.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">LocalAddress / CloseAsync / 虚析构</text>
+<rect x="600" y="560" width="460" height="110" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
+<text x="830" y="587.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="27" font-weight="bold" fill="#e68100">UdpSocketPool</text>
+<text x="830" y="631.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#202124">通过 UdpSocketFactory 创建资源</text>
+<text x="550" y="727.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">只有 Shared IO 操作 UdpSocket；STUN、探测及业务均走共享入口</text>
+<text x="550" y="769.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#64748b">第一版只实现 UDP；TCP 通过后续专用接口与实现扩展</text>
+</svg>

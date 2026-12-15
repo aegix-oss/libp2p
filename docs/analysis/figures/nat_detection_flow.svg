@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="392" viewBox="0 0 960 392" role="img" aria-labelledby="title desc">
+  <title id="title">UDP NAT 检测流程</title>
+  <desc id="desc">从左上角开始沿箭头阅读。所有过滤测试结束后才执行映射测试，汇总后可选补测。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7Z" fill="#47637c"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; text-anchor: middle; fill: #16344a; font-size: 17px }
+      .head { font-weight: 700; font-size: 19px }
+      .blue rect { fill: #e8f1fc; stroke: #8eafd7 }
+      .teal rect { fill: #def5ef; stroke: #64b5a1 }
+      .amber rect { fill: #fff3d8; stroke: #daab4e }
+      .navy rect { fill: #183955 }
+      .navy text { fill: white }
+      .label { font-size: 15px; fill: #365871; font-weight: 600 }
+    </style>
+  </defs>
+  <rect width="960" height="392" rx="14" fill="#f8fafc"/>
+  <g fill="none" stroke="#47637c" stroke-width="2.2" marker-end="url(#arrow)">
+    <path d="M268 58H353"/>
+    <path d="M604 58H689"/>
+    <path d="M816 98V133"/>
+    <path d="M692 176H607"/>
+    <path d="M356 176H271"/>
+    <path d="M144 216V251"/>
+    <path d="M268 294H353"/>
+    <path d="M604 294H689"/>
+    <path d="M144 334V364H816V337"/>
+  </g>
+  <g class="blue" transform="translate(20 18)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">01   Run</text>
+    <text x="124" y="59">解析并去重 STUN 目标</text>
+  </g>
+  <g class="blue" transform="translate(356 18)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">02   SharedUdpSocket</text>
+    <text x="124" y="59">打开主 UDP Socket</text>
+  </g>
+  <g class="blue" transform="translate(692 18)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">03   DetectNatType</text>
+    <text x="124" y="59">调用 ProbeNatBehavior</text>
+  </g>
+  <g class="teal" transform="translate(692 136)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">04   Filter</text>
+    <text x="124" y="59">并发测试换源回复</text>
+  </g>
+  <g class="teal" transform="translate(356 136)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">05   Map</text>
+    <text x="124" y="59">并发比较不同目的地的映射</text>
+  </g>
+  <g class="teal" transform="translate(20 136)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">06   Summarize</text>
+    <text x="124" y="59">汇总有效样本</text>
+  </g>
+  <g class="amber" transform="translate(20 254)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">07   判断是否补测</text>
+    <text x="124" y="59">满足方向补测条件？</text>
+  </g>
+  <g class="amber" transform="translate(356 254)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">08   ApplyExtra</text>
+    <text x="124" y="59">用新端口补测分配方向</text>
+  </g>
+  <g class="navy" transform="translate(692 254)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">09   nat_type()</text>
+    <text x="124" y="59">输出 NAT 类型</text>
+  </g>
+  <text class="label" x="648" y="165">过滤完成</text>
+  <text class="label" x="312" y="165">映射完成</text>
+  <text class="label" x="312" y="283">是</text>
+  <rect x="408" y="351" width="144" height="26" fill="#f8fafc"/>
+  <text class="label" x="480" y="369">否，直接分类</text>
+</svg>

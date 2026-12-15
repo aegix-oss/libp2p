@@ -125,7 +125,7 @@ class NatCache {
   std::weak_ptr<SharedUdpSocket> socket_;
 
  public:
-  // Replace the entry with the result obtained on primary socket s.
+  // Copy the result without extending the primary socket's lifetime.
   void Store(const SharedUdpSocket::Ptr& s, const NatInfo& n) {
     socket_ = s;
     info_ = n;

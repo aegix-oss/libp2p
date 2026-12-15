@@ -8,10 +8,16 @@ namespace coro = base::coro;
 
 using P = PortAllocation;
 
+// Derive the NAT label from the current observations. A later binding on a
+// second socket can refine the port trend without rerunning the main probes.
 NatType NatInfo::nat_type() const {
+  // An unresolved mapping can still be destination-dependent when different
+  // servers saw different public addresses. Without either clue, stop here.
   if (mapping == MappingBehavior::Unknown && !destination_dependent) {
     return NatType::Unknown;
   }
+  // Destination-dependent mapping selects the symmetric family regardless of
+  // filtering. Only an increasing or decreasing trend refines that label.
   if (mapping != MappingBehavior::EndpointIndependent) {
     if (allocation.kind == P::Incremental) {
       return NatType::SymmetricEasyInc;
@@ -21,10 +27,13 @@ NatType NatInfo::nat_type() const {
     }
     return NatType::Symmetric;
   }
+  // A stable mapping alone cannot tell which remote sources can reply.
   if (filtering == FilteringBehavior::Unknown) {
     return NatType::Unknown;
   }
   if (filtering == FilteringBehavior::EndpointIndependent) {
+    // With unrestricted filtering, compare the entire address first. If only
+    // the port is preserved, the public IP differs but the port is unchanged.
     if (mapped == local) {
       return NatType::OpenInternet;
     }
@@ -33,11 +42,15 @@ NatType NatInfo::nat_type() const {
     }
     return NatType::FullCone;
   }
+  // Distinguish replies from any port on a contacted IP from replies that
+  // must also come from the specific port previously contacted.
   return filtering == FilteringBehavior::AddressDependent
              ? NatType::Restricted
              : NatType::PortRestricted;
 }
 
+// Format the current classification on demand. Keep a name for the reserved
+// SymUdpFirewall value even though the UDP probes do not infer it.
 const char* NatInfo::Type() const {
   switch (nat_type()) {
     case NatType::Unknown:
@@ -64,14 +77,20 @@ const char* NatInfo::Type() const {
   return "Unknown";
 }
 
+// Infer a port pattern from mappings in probe order. Sorting by port would
+// erase the direction and could make unrelated allocations look sequential.
 Allocation Analyze(uint16_t local, std::span<const Address> samples) {
+  // Three observations provide two consecutive steps to compare.
   if (samples.size() < 3) {
     return {};
   }
   bool preserving = true, consistent = true;
+  // Keep the difference signed so a decreasing sequence retains its direction.
   int step = samples[1].port() - samples[0].port();
   for (size_t i = 0; i < samples.size(); i++) {
     auto a = samples[i];
+    // Reject incomplete samples and mixed public IPs. Different public IPs
+    // may allocate ports from independent pools.
     if (!a.port() || !a.host().IsInitialized() ||
         a.host() != samples.front().host()) {
       return {};
@@ -81,6 +100,8 @@ Allocation Analyze(uint16_t local, std::span<const Address> samples) {
       consistent = false;
     }
   }
+  // Port preservation also produces a constant step of zero. Recognize it
+  // before rejecting other repeated ports that reveal no allocation trend.
   if (preserving) {
     return {P::Preserving, 0, 1};
   }
@@ -88,19 +109,27 @@ Allocation Analyze(uint16_t local, std::span<const Address> samples) {
   if (!consistent) {
     return samples.size() >= 8 ? Allocation{P::Random, 0, 0} : Allocation{};
   }
+  // Ignore large jumps and repeated translated ports. The detector only
+  // reports nonzero strides with a magnitude of at most 1024.
   if (!step || std::abs(step) > 1024) {
     return {};
   }
+  // Unit steps get directional labels. Other accepted steps keep their exact
+  // stride. The confidence score reaches its cap after five matching steps.
   return {step == 1    ? P::Incremental
           : step == -1 ? P::Decremental
                        : P::FixedStride,
           step, std::min(1., (samples.size() - 1) / 5.)};
 }
 
+// A cached mapping belongs to one live socket and network generation. A new
+// socket that happens to reuse the same local port must probe again.
 std::optional<NatInfo> NatCache::Lookup(const SharedUdpSocket::Ptr& s,
                                         NetworkId net,
                                         base::Timestamp now,
                                         base::TimeDelta ttl) const {
+  // A zero network ID disables reuse. Measure the TTL from the start of the
+  // probe and reject both future timestamps and the exact expiration instant.
   if (!s || !net || socket_.lock() != s || info_.network != net ||
       !info_.mapped || !info_.detected_at.IsInitialized() ||
       now < info_.detected_at || now >= info_.detected_at.SaturatingAdd(ttl)) {
@@ -110,6 +139,8 @@ std::optional<NatInfo> NatCache::Lookup(const SharedUdpSocket::Ptr& s,
 }
 
 using Task = coro::Task<void>;
+// Keep the first occurrence of each complete address. Two ports on the same
+// IP remain distinct for target selection and response-source counting.
 static void Add(std::vector<Address>& list, Address a) {
   if (std::find(list.begin(), list.end(), a) == list.end()) {
     list.push_back(a);
@@ -367,13 +398,19 @@ static void Summarize(NatDetectionResult& result) {
   }
 }
 
+// Run a single detection round using the supplied Binding operation. Both
+// live sockets and test models follow the same ordering and aggregation rules.
 coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address> input,
                                                 Probe ask,
                                                 NetworkId net) {
+  // Capture one network generation and start time for all per-target results.
+  // Time spent waiting for replies counts against the cache lifetime.
   NatDetectionResult result;
   result.nat_info.network = net;
   result.nat_info.detected_at = base::Clock::Get()->Now();
   std::vector<Address> targets;
+  // Skip uninitialized addresses and zero ports. Deduplicate before launching
+  // tasks so repeated inputs cannot inflate the count of valid targets.
   for (auto a : input) {
     if (a.port() && a.host().IsInitialized()) {
       Add(targets, a);
@@ -382,6 +419,8 @@ coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address> input,
   if (targets.empty()) {
     co_return result;
   }
+  // Allocate all result slots before handing references to coroutines. Each
+  // task writes its own slot, preserving input order across suspensions.
   result.probe_results.resize(targets.size());
   std::vector<Task> filters, mappings;
   for (size_t i = 0; i < targets.size(); ++i) {
@@ -390,16 +429,21 @@ coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address> input,
     probe.nat_info = result.nat_info;
     filters.push_back(Filter(probe, ask, targets));
   }
+  // Run filtering concurrently across targets. Starting even one mapping
+  // test early could open a return path still under test by another target.
   co_await coro::allOf(std::move(filters));
   // No active traffic to OTHER-ADDRESS until every filter has finished.
   for (auto& probe : result.probe_results) {
     mappings.push_back(Map(probe, ask));
   }
   co_await coro::allOf(std::move(mappings));
+  // Read the per-target observations only after every mapping task returns.
   Summarize(result);
   co_return result;
 }
 
+// Use the same evidence requirements for a single target. One server may
+// supply several reply sources through its alternate addresses.
 coro::Task<NatInfo> Measure(Address a, Probe ask, NetworkId net) {
   std::vector<Address> targets{a};
   auto result =
@@ -407,9 +451,15 @@ coro::Task<NatInfo> Measure(Address a, Probe ask, NetworkId net) {
   co_return result.nat_info;
 }
 
+// Use a second local port to check the direction of public port allocation.
+// Keep the primary mapping and all per-target measurements unchanged.
 void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
+  // Record the attempt for diagnostics even when it cannot refine the trend.
   s.extra_binding = extra;
   auto& n = s.nat_info;
+  // Require at least two valid primary targets on one local path and one
+  // public IP. The extra socket must change the local port while keeping both
+  // the local IP and observed public IP fixed.
   if (!n.destination_dependent || !extra.message || !extra.message->mapped ||
       !n.mapped || s.multiple_public_ips || s.multiple_local_endpoints ||
       s.valid_target_count < 2 || extra.local.host() != n.local.host() ||
@@ -417,6 +467,8 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
       extra.message->mapped->host() != n.mapped->host()) {
     return;
   }
+  // Use the range of primary mappings because concurrent requests may reach
+  // the NAT in a different order from the configured target list.
   int lo = 65535, hi = 0;
   for (auto& probe : s.probe_results) {
     if (auto m = probe.nat_info.mapped) {
@@ -430,6 +482,8 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
   if (hi == lo || hi - lo > 15) {
     return;
   }
+  // Only a new port 1 to 99 positions outside the range suggests a direction.
+  // A port inside the range or too far away leaves the trend unknown.
   int p = extra.message->mapped->port();
   P trend = P::Unknown;
   if (p > hi && p - hi < 100) {
@@ -438,6 +492,9 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
   if (p < lo && lo - p < 100) {
     trend = P::Decremental;
   }
+  // Give a new hint low confidence and no measured step. Keep an agreeing
+  // estimate intact. Clear a prior pattern if the extra observation conflicts
+  // with it or supplies no direction after passing the range checks.
   if (n.allocation.kind == P::Unknown && trend != P::Unknown) {
     n.allocation = {trend, 0, 0.25};
   } else if (n.allocation.kind != trend) {
@@ -445,26 +502,37 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
   }
 }
 
+// Probe all targets on the caller's socket. A second socket is optional and
+// serves only to refine a destination-dependent IPv4 port allocation trend.
 coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
                                              std::vector<Address> targets,
                                              NetworkId net,
                                              int ms) {
+  // Capture the primary socket for the entire round. A filtering test can
+  // expect a response from a different address than the request destination.
   Probe ask = [s, ms](Address t, unsigned change, Address expected) {
     return Bind(s, t, change, expected, ms);
   };
   auto result =
       co_await ProbeNatBehavior(std::move(targets), std::move(ask), net);
+  // A single valid target may classify mapping behavior, but it cannot supply
+  // the cross-target range required by ApplyExtra.
   if (!result.nat_info.destination_dependent || result.valid_target_count < 2 ||
       !result.nat_info.local.host().IsIPv4()) {
     co_return result;
   }
+  // Keep the measured local IP and let the OS assign a new port. Failure to
+  // open this temporary socket leaves the primary result usable.
   auto other =
       SharedUdpSocket::Open(s->executor(), {result.nat_info.local.host(), 0},
                             {}, std::make_shared<PendingBudget>());
   if (!other.ok()) {
     co_return result;
   }
+  // Save the completion event while the temporary socket still exists.
   auto closed_event = (*other)->closed_event();
+  // Retry only targets with usable primary observations. Stop at the first
+  // Binding response even if ApplyExtra cannot infer a direction from it.
   for (auto& probe : result.probe_results) {
     if (!probe.nat_info.mapped) {
       continue;
@@ -476,11 +544,15 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
       break;
     }
   }
+  // Dropping the last reference starts asynchronous closure. Wait for the
+  // temporary socket to finish closing before returning the primary result.
   other->reset();
   co_await *closed_event;
   co_return result;
 }
 
+// The single-target overload returns only the NAT summary. It never opens a
+// second socket because the extra-port comparison needs two valid targets.
 coro::Task<NatInfo> DetectNatType(SharedUdpSocket::Ptr s,
                                   Address target,
                                   NetworkId net,

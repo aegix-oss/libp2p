@@ -10,10 +10,10 @@
 |---|---|---|
 | 1 | [类型与成员](../../p2p/core/shared_udp_socket.h#L36) | 哪些对象共享，谁负责释放？ |
 | 2 | [PendingBudget](../../p2p/core/shared_udp_socket.h#L17) | 哪些包占额度，哪些通道占 ID？ |
-| 3–4 | [Open 与 StartReceive](../../p2p/core/shared_udp_socket.cc#L45) | 如何绑定端口、识别本地目的地址并接收批次？ |
-| 5–6 | [RegisterPacketHandler](../../p2p/core/shared_udp_socket.cc#L106) 与 [DispatchPackets](../../p2p/core/shared_udp_socket.cc#L132) | 如何排序、取消订阅并处理回调重入？ |
-| 7–8 | [STUN 事务](../../p2p/stun/stun.cc#L49) 与 [业务通道](../../p2p/core/transport_channel.cc#L28) | 同一批包怎样到达不同消费者？发送时谁持有数据？ |
-| 9–10 | [析构函数](../../p2p/core/shared_udp_socket.cc#L17) 与 [M2 测试](../../tests/m2.cc#L224) | 怎样确认关闭完成，如何验证边界情况？ |
+| 3–4 | [Open 与 StartReceive](../../p2p/core/shared_udp_socket.cc#L55) | 如何绑定端口、识别本地目的地址并接收批次？ |
+| 5–6 | [RegisterPacketHandler](../../p2p/core/shared_udp_socket.cc#L124) 与 [DispatchPackets](../../p2p/core/shared_udp_socket.cc#L155) | 如何排序、取消订阅并处理回调重入？ |
+| 7–8 | [STUN 事务](../../p2p/stun/stun.cc#L66) 与 [业务通道](../../p2p/core/transport_channel.cc#L34) | 同一批包怎样到达不同消费者？发送时谁持有数据？ |
+| 9–10 | [析构函数](../../p2p/core/shared_udp_socket.cc#L21) 与 [M2 测试](../../tests/m2.cc#L224) | 怎样确认关闭完成，如何验证边界情况？ |
 
 ### 源码顺序与运行顺序
 
@@ -21,14 +21,14 @@
 
 | 声明 | 实现 | 何时执行 |
 |---|---|---|
-| [私有构造函数](../../p2p/core/shared_udp_socket.h#L41) | [保存执行器和预算](../../p2p/core/shared_udp_socket.cc#L11) | `Open` 校验预算后创建包装对象时 |
-| [~SharedUdpSocket](../../p2p/core/shared_udp_socket.h#L69) | [异步关闭](../../p2p/core/shared_udp_socket.cc#L17) | 最后一份强引用释放时 |
-| [Open](../../p2p/core/shared_udp_socket.h#L74) | [创建和绑定](../../p2p/core/shared_udp_socket.cc#L45) | 首次建立底层收包入口 |
-| [RegisterPacketHandler](../../p2p/core/shared_udp_socket.h#L81) | [注册通用处理器](../../p2p/core/shared_udp_socket.cc#L106) | 新建 STUN 事务或其他通用订阅时 |
-| [DispatchPackets](../../p2p/core/shared_udp_socket.h#L111) | [按包分发](../../p2p/core/shared_udp_socket.cc#L132) | 底层交付接收批次时 |
-| [DispatchChannel](../../p2p/core/shared_udp_socket.h#L114) | [匹配业务通道](../../p2p/core/shared_udp_socket.cc#L184) | 轮到优先级为 0 的业务通道时 |
-| [DispatchError](../../p2p/core/shared_udp_socket.h#L117) | [通知错误](../../p2p/core/shared_udp_socket.cc#L211) | 底层报告接收错误时 |
-| [AddressPairHash::operator()](../../p2p/core/shared_udp_socket.h#L132) | [地址对哈希](../../p2p/core/shared_udp_socket.cc#L232) | 对地址对索引进行哈希操作时 |
+| [私有构造函数](../../p2p/core/shared_udp_socket.h#L41) | [保存执行器和预算](../../p2p/core/shared_udp_socket.cc#L13) | `Open` 校验预算后创建包装对象时 |
+| [~SharedUdpSocket](../../p2p/core/shared_udp_socket.h#L69) | [异步关闭](../../p2p/core/shared_udp_socket.cc#L21) | 最后一份强引用释放时 |
+| [Open](../../p2p/core/shared_udp_socket.h#L74) | [创建和绑定](../../p2p/core/shared_udp_socket.cc#L55) | 首次建立底层收包入口 |
+| [RegisterPacketHandler](../../p2p/core/shared_udp_socket.h#L81) | [注册通用处理器](../../p2p/core/shared_udp_socket.cc#L124) | 新建 STUN 事务或其他通用订阅时 |
+| [DispatchPackets](../../p2p/core/shared_udp_socket.h#L111) | [按包分发](../../p2p/core/shared_udp_socket.cc#L155) | 底层交付接收批次时 |
+| [DispatchChannel](../../p2p/core/shared_udp_socket.h#L114) | [匹配业务通道](../../p2p/core/shared_udp_socket.cc#L216) | 轮到优先级为 0 的业务通道时 |
+| [DispatchError](../../p2p/core/shared_udp_socket.h#L117) | [通知错误](../../p2p/core/shared_udp_socket.cc#L247) | 底层报告接收错误时 |
+| [AddressPairHash::operator()](../../p2p/core/shared_udp_socket.h#L132) | [地址对哈希](../../p2p/core/shared_udp_socket.cc#L271) | 对地址对索引进行哈希操作时 |
 
 读源码时可以按表逐项查找。跟踪一次运行时，先看 `Open` 安装的两个回调，再沿实际事件进入相应分支。构造函数和析构函数在 `.cc` 顶部相邻，便于对照资源的获取和释放。运行时由 `Open` 调用构造函数，最后一份强引用释放时才执行析构函数。
 
@@ -113,9 +113,9 @@ SharedUdpSocket
 Socket 中的通道处理器 ────────────────── 弱引用 ────┘
 ```
 
-例如，应用提交发送后立即释放句柄。[析构函数](../../p2p/core/transport_channel.cc#L23) 会请求关闭通道，移除接收订阅和索引，但发送回调仍持有上下文。回调结束时 `Guard` 归还活动计数，最后一个操作退出后，`Finish` 才释放通道 ID 和 Socket 引用并触发 `done`。这样既允许应用在回调内关闭通道，又避免在回调结束前复用同一个 ID。
+例如，应用提交发送后立即释放句柄。[析构函数](../../p2p/core/transport_channel.cc#L27) 会请求关闭通道，移除接收订阅和索引，但发送回调仍持有上下文。回调结束时 `Guard` 归还活动计数，最后一个操作退出后，`Finish` 才释放通道 ID 和 Socket 引用并触发 `done`。这样既允许应用在回调内关闭通道，又避免在回调结束前复用同一个 ID。
 
-需要确认通道完成关闭时，在释放句柄前执行 `co_await channel->async_close()`。[async_close](../../p2p/core/transport_channel.cc#L190) 将 `context_` 按值传给 [Context::Wait](../../p2p/core/transport_channel.cc#L243)，协程请求关闭并等待本通道的 `done`。如果其他通道仍然持有 Socket，底层接收入口继续工作。底层释放完成由第 9 节的 `closed_event()` 单独通知。
+需要确认通道完成关闭时，在释放句柄前执行 `co_await channel->async_close()`。[async_close](../../p2p/core/transport_channel.cc#L228) 将 `context_` 按值传给 [Context::Wait](../../p2p/core/transport_channel.cc#L295)，协程请求关闭并等待本通道的 `done`。如果其他通道仍然持有 Socket，底层接收入口继续工作。底层释放完成由第 9 节的 `closed_event()` 单独通知。
 
 ## 2. PendingBudget 如何约束早到包？
 
@@ -169,7 +169,7 @@ Socket 中的通道处理器 ─────────────────
 
 数据实际保存在 [TransportChannel::Context](../../p2p/core/transport_channel.h#L81) 的 `queue` 中。下面的代码位于 `Deliver`，执行到这里时，端点匹配与通道选择已经完成。
 
-[`transport_channel.cc:278–310`](../../p2p/core/transport_channel.cc#L278)
+[`transport_channel.cc:338–372`](../../p2p/core/transport_channel.cc#L338)
 
 ```cpp
 bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
@@ -227,7 +227,7 @@ bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
 
 t3 通过 `Pop` 取出一个包。t5 由 `Close` 一次扣除未读包数 `queue.size() - head` 和剩余字节数 `bytes`。t2 已丢弃的数据不会在额度归还后重新出现。
 
-[`transport_channel.cc:203–215`](../../p2p/core/transport_channel.cc#L203)
+[`transport_channel.cc:246–259`](../../p2p/core/transport_channel.cc#L246)
 
 ```cpp
 TransportChannel::Context::Early TransportChannel::Context::Pop() {
@@ -247,13 +247,13 @@ TransportChannel::Context::Early TransportChannel::Context::Pop() {
 }
 ```
 
-[通道首次 StartReceive](../../p2p/core/transport_channel.cc#L115) 把 `started` 设为 `true`，按先进先出顺序调用 `Pop`，再用 `item.packet.payload = item.bytes` 重建视图。应用的回调可能在 `StartReceive` 返回前就被调用。之后显式 `StopReceive` 只清除回调，暂停期间的新包不会再次入队。
+[通道首次 StartReceive](../../p2p/core/transport_channel.cc#L140) 把 `started` 设为 `true`，按先进先出顺序调用 `Pop`，再用 `item.packet.payload = item.bytes` 重建视图。应用的回调可能在 `StartReceive` 返回前就被调用。之后显式 `StopReceive` 只清除回调，暂停期间的新包不会再次入队。
 
 ### 2.4 为什么 ID 也放在共享预算里？
 
-[创建通道](../../p2p/core/transport_channel.cc#L59) 时，同一服务的不同 Socket 需要避免重复使用同一个通道 ID。
+[创建通道](../../p2p/core/transport_channel.cc#L73) 时，同一服务的不同 Socket 需要避免重复使用同一个通道 ID。
 
-[`transport_channel.cc:59–69`](../../p2p/core/transport_channel.cc#L59)
+[`transport_channel.cc:73–83`](../../p2p/core/transport_channel.cc#L73)
 
 ```cpp
   auto& b = *io->budget_;
@@ -272,7 +272,7 @@ TransportChannel::Context::Early TransportChannel::Context::Pop() {
   auto s = std::make_shared<Context>();
 ```
 
-[Context::Close](../../p2p/core/transport_channel.cc#L217) 立即清空应用回调、移除本 Socket 的两处通道索引记录并清空队列。但 [Finish](../../p2p/core/transport_channel.cc#L194) 要等到 `closing && !active && io` 才会删除共享集合里的 ID、释放 Socket 引用并触发通道自己的 `done`。因此，旧通道已经停止接收时，尚未结束的发送和回调仍可以阻止新通道过早复用这个 ID。
+[Context::Close](../../p2p/core/transport_channel.cc#L263) 立即清空应用回调、移除本 Socket 的两处通道索引记录并清空队列。但 [Finish](../../p2p/core/transport_channel.cc#L234) 要等到 `closing && !active && io` 才会删除共享集合里的 ID、释放 Socket 引用并触发通道自己的 `done`。因此，旧通道已经停止接收时，尚未结束的发送和回调仍可以阻止新通道过早复用这个 ID。
 
 ## 3. SharedUdpSocket::Open 怎样建立接收入口？
 
@@ -315,7 +315,7 @@ TransportChannel::Context::Early TransportChannel::Context::Pop() {
 
 ### 3.2 先创建包装对象，再打开并绑定底层 Socket
 
-[`shared_udp_socket.cc:45–73`](../../p2p/core/shared_udp_socket.cc#L45)
+[`shared_udp_socket.cc:55–86`](../../p2p/core/shared_udp_socket.cc#L55)
 
 ```cpp
 base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
@@ -360,7 +360,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
 
 ### 3.3 通配绑定为什么依赖目的地址元数据？
 
-[`shared_udp_socket.cc:75–82`](../../p2p/core/shared_udp_socket.cc#L75)
+[`shared_udp_socket.cc:88–95`](../../p2p/core/shared_udp_socket.cc#L88)
 
 ```cpp
   // IPv4 和 IPv6 的通配绑定都可能从多个本地 IP 接收数据。
@@ -400,7 +400,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
 
 绑定成功后，`Open` 的最后一步是给底层安装两个回调。注册成功后，即使还没有任何业务处理器，底层接收入口也已经建立。
 
-[`shared_udp_socket.cc:85–104`](../../p2p/core/shared_udp_socket.cc#L85)
+[`shared_udp_socket.cc:98–119`](../../p2p/core/shared_udp_socket.cc#L98)
 
 ```cpp
   // 底层回调只保留弱引用，避免与包装对象形成强引用环。
@@ -457,9 +457,9 @@ SharedUdpSocket ──独占──► base::UdpSocket ──保存──► 接�
 
 ### 4.2 数据与错误使用不同的分发规则
 
-普通数据报按优先级匹配，遇到首个消费者就停止。[DispatchError](../../p2p/core/shared_udp_socket.cc#L211) 收到的是 Socket 级错误，需要通知所有有效订阅。它把通用处理器和各通道注册项合并成临时快照，按优先级降序、同级注册序号升序排列。逐项提升弱引用后，仅调用仍然存在的 `error_handler`。这种排序只发生在错误路径上。
+普通数据报按优先级匹配，遇到首个消费者就停止。[DispatchError](../../p2p/core/shared_udp_socket.cc#L247) 收到的是 Socket 级错误，需要通知所有有效订阅。它把通用处理器和各通道注册项合并成临时快照，按优先级降序、同级注册序号升序排列。逐项提升弱引用后，仅调用仍然存在的 `error_handler`。这种排序只发生在错误路径上。
 
-[`shared_udp_socket.cc:211–230`](../../p2p/core/shared_udp_socket.cc#L211)
+[`shared_udp_socket.cc:247–267`](../../p2p/core/shared_udp_socket.cc#L247)
 
 ```cpp
 void SharedUdpSocket::DispatchError(base::Status err) {
@@ -488,7 +488,7 @@ void SharedUdpSocket::DispatchError(base::Status err) {
 
 假设同一地址对有视频和音频两个通道。一份正常数据报只需要队首执行分类，再由目标通道接收。若底层接收失败，视频和音频都会得到通知，前提是轮到各自回调时订阅仍有效。两条路径都允许回调关闭通道。错误路径先复制槽位，数据路径则在进入回调前锁定所需的注册项。
 
-以 STUN 为例，[错误回调](../../p2p/stun/stun.cc#L65) 将本事务的 `failed` 置为真，再触发 `ready`，让协程结束等待。即使有多笔事务共享 Socket，每笔仍有自己的等待状态。
+以 STUN 为例，[错误回调](../../p2p/stun/stun.cc#L89) 将本事务的 `failed` 置为真，再触发 `ready`，让协程结束等待。即使有多笔事务共享 Socket，每笔仍有自己的等待状态。
 
 ### 4.3 接收缓冲区能用多久？
 
@@ -536,7 +536,7 @@ void SharedUdpSocket::DispatchError(base::Status err) {
 
 ### 5.2 逐行看注册过程
 
-[`shared_udp_socket.cc:106–130`](../../p2p/core/shared_udp_socket.cc#L106)
+[`shared_udp_socket.cc:124–151`](../../p2p/core/shared_udp_socket.cc#L124)
 
 ```cpp
 SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
@@ -610,7 +610,7 @@ subscription.reset();
 copy.reset();
 ```
 
-若调用方直接写 `io->RegisterPacketHandler(100, handler);`，返回的临时句柄会在语句结束时销毁。列表只有弱引用，后续收包时就无法再取得这个处理器。反过来，若拥有句柄的对象又被自己的回调强捕获，也可能形成循环引用。[业务通道注册时](../../p2p/core/transport_channel.cc#L78) 将处理器放在 `Context` 内，Socket 只保存指向这些成员的弱引用。具体所有权见第 7.3 节。
+若调用方直接写 `io->RegisterPacketHandler(100, handler);`，返回的临时句柄会在语句结束时销毁。列表只有弱引用，后续收包时就无法再取得这个处理器。反过来，若拥有句柄的对象又被自己的回调强捕获，也可能形成循环引用。[业务通道注册时](../../p2p/core/transport_channel.cc#L93) 将处理器放在 `Context` 内，Socket 只保存指向这些成员的弱引用。具体所有权见第 7.3 节。
 
 ```text
 调用方 subscription ──强引用──┐
@@ -633,7 +633,7 @@ copy.reset()         → 若已无其他强引用 → 注册项销毁
 
 ## 6. DispatchPackets 如何逐包分发？
 
-[`shared_udp_socket.cc:132–182`](../../p2p/core/shared_udp_socket.cc#L132)
+[`shared_udp_socket.cc:155–212`](../../p2p/core/shared_udp_socket.cc#L155)
 
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
@@ -746,9 +746,9 @@ P2 开始
 
 ### 7.1 两笔并发事务如何认领自己的响应？
 
-[Bind](../../p2p/stun/stun.cc#L39) 在发送请求之前先注册处理器，避免快速返回的响应在订阅建立前到达。
+[Bind](../../p2p/stun/stun.cc#L50) 在发送请求之前先注册处理器，避免快速返回的响应在订阅建立前到达。
 
-[`stun.cc:49–68`](../../p2p/stun/stun.cc#L49)
+[`stun.cc:66–93`](../../p2p/stun/stun.cc#L66)
 
 ```cpp
   auto subscription = io->RegisterPacketHandler(
@@ -780,7 +780,7 @@ P2 开始
       });
 ```
 
-同一个事务[最多尝试发送三次](../../p2p/stun/stun.cc#L69)，复用编码结果、事务 ID 和同一份订阅。等待间隔依次为 `ms`、`2 × ms`、`4 × ms`。较早一次发送的迟到响应仍能匹配此事务。协程结束时局部 `subscription` 被释放。相比之下，[StunServer](../../p2p/stun/stun.cc#L106) 把处理请求的订阅放在成员容器里，持续接收后续请求。
+同一个事务[最多尝试发送三次](../../p2p/stun/stun.cc#L94)，复用编码结果、事务 ID 和同一份订阅。等待间隔依次为 `ms`、`2 × ms`、`4 × ms`。较早一次发送的迟到响应仍能匹配此事务。协程结束时局部 `subscription` 被释放。相比之下，[StunServer](../../p2p/stun/stun.cc#L143) 把处理请求的订阅放在成员容器里，持续接收后续请求。
 
 回到开头，假设 A 和 B 都在等待同一服务器的回复，A 先注册。两个事务的优先级都是 100，业务通道 C 的优先级为 0。
 
@@ -879,9 +879,9 @@ channel_entries_（键为 ChannelId）
 
 ### 7.3 创建通道时怎样判断冲突？
 
-[TransportChannel::Create](../../p2p/core/transport_channel.cc#L50) 校验具体端点后，先查端点对。若已有通道，只有双方使用同一非空分类器对象才能共享。两份功能相同但地址不同的分类器也会冲突。分类器模式要求上层提供非零 ID。端点冲突检查通过后，还要在共享预算中成功占用 ID。
+[TransportChannel::Create](../../p2p/core/transport_channel.cc#L62) 校验具体端点后，先查端点对。若已有通道，只有双方使用同一非空分类器对象才能共享。两份功能相同但地址不同的分类器也会冲突。分类器模式要求上层提供非零 ID。端点冲突检查通过后，还要在共享预算中成功占用 ID。
 
-[`transport_channel.cc:74–99`](../../p2p/core/transport_channel.cc#L74)
+[`transport_channel.cc:89–119`](../../p2p/core/transport_channel.cc#L89)
 
 ```cpp
   // 具体路径与绑定地址在通道存活期间保持不变。
@@ -925,7 +925,7 @@ channel_entries_（键为 ChannelId）
 
 ### 7.4 从数据报找到最终接收通道
 
-[`shared_udp_socket.cc:184–209`](../../p2p/core/shared_udp_socket.cc#L184)
+[`shared_udp_socket.cc:216–243`](../../p2p/core/shared_udp_socket.cc#L216)
 
 ```cpp
 bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
@@ -960,9 +960,9 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
 }
 ```
 
-[AddressPairHash](../../p2p/core/shared_udp_socket.cc#L232) 直接读取地址族、IPv4 的 4 字节或 IPv6 的 16 字节、scope ID 和端口，对本地和对端分别混合。整个过程不拼接地址字符串。哈希值相同仍要比较完整的端点对。
+[AddressPairHash](../../p2p/core/shared_udp_socket.cc#L271) 直接读取地址族、IPv4 的 4 字节或 IPv6 的 16 字节、scope ID 和端口，对本地和对端分别混合。整个过程不拼接地址字符串。哈希值相同仍要比较完整的端点对。
 
-[`transport_channel.cc:248–276`](../../p2p/core/transport_channel.cc#L248)
+[`transport_channel.cc:302–334`](../../p2p/core/transport_channel.cc#L302)
 
 ```cpp
 bool TransportChannel::Context::DispatchPacket(
@@ -1012,7 +1012,7 @@ channel_entries_.find(22) → 验证端点对与分类器身份
 
 ### 7.5 队首关闭后谁负责下一份包？
 
-[Context::Close](../../p2p/core/transport_channel.cc#L217) 清空应用回调，借助 ID 索引删除对应链表节点，再删除 ID 索引项。若视频通道先关闭，音频节点自然成为新队首，下一份包仍由分类器 F 处理。最后一个通道关闭时才移除端点表中的键。清空早到包后，仍需等待活动操作结束，才能把 ID 归还给服务级预算。
+[Context::Close](../../p2p/core/transport_channel.cc#L263) 清空应用回调，借助 ID 索引删除对应链表节点，再删除 ID 索引项。若视频通道先关闭，音频节点自然成为新队首，下一份包仍由分类器 F 处理。最后一个通道关闭时才移除端点表中的键。清空早到包后，仍需等待活动操作结束，才能把 ID 归还给服务级预算。
 
 ```text
 关闭 ID 21 → 端点链表 [21, 22] 变为 [22] → ID 22 接管分类
@@ -1039,11 +1039,11 @@ channel_entries_.find(22) → 验证端点对与分类器身份
 | 提交 | `SendBatch` 的返回状态 | 提交被拒绝时不会执行完成回调，调用方应立即处理失败 |
 | 完成 | 已受理批次的完成回调 | 载荷须保持有效且内容不变，直到完成回调到达 |
 
-[TransportChannel::SendBatch](../../p2p/core/transport_channel.cc#L149) 提交之前校验路径，提前增加 `active`。同步拒绝时回退计数，提交成功后则由完成回调中的 `Guard` 保护用户回调。即使回调里关闭通道，通道状态也能维持到回调返回。这就是已停止收包的通道仍可能占用 ID 和 Socket 引用的原因。
+[TransportChannel::SendBatch](../../p2p/core/transport_channel.cc#L183) 提交之前校验路径，提前增加 `active`。同步拒绝时回退计数，提交成功后则由完成回调中的 `Guard` 保护用户回调。即使回调里关闭通道，通道状态也能维持到回调返回。这就是已停止收包的通道仍可能占用 ID 和 Socket 引用的原因。
 
 创建时缓存 `requires_source`。通配绑定下，发送方必须显式给出路径的本地 IP。具体绑定允许省略源地址。两种情况都要检查每一包的对端、接口和显式源 IP，避免批次末尾的错误路径漏检。
 
-[`transport_channel.cc:312–331`](../../p2p/core/transport_channel.cc#L312)
+[`transport_channel.cc:376–397`](../../p2p/core/transport_channel.cc#L376)
 
 ```cpp
 base::Status TransportChannel::Context::Validate(Batch packets) {
@@ -1077,7 +1077,7 @@ base::Status TransportChannel::Context::Validate(Batch packets) {
 
 ### 9.1 从最后一个引用到关闭完成
 
-[`shared_udp_socket.cc:17–43`](../../p2p/core/shared_udp_socket.cc#L17)
+[`shared_udp_socket.cc:21–51`](../../p2p/core/shared_udp_socket.cc#L21)
 
 ```cpp
 SharedUdpSocket::~SharedUdpSocket() {
@@ -1206,7 +1206,7 @@ sequenceDiagram
 
 ### 9.4 如何区分通道析构和通道关闭？
 
-[TransportChannel](../../p2p/core/transport_channel.cc#L16) 的日志用 `id` 关联同一通道的事件。构造成功时还会记录本地地址、对端地址和是否启用分类器。接收启动时记录早到包数量和字节数。开始关闭时的 `active` 反映当时尚未完成的操作和回调数量。
+[TransportChannel](../../p2p/core/transport_channel.cc#L18) 的日志用 `id` 关联同一通道的事件。构造成功时还会记录本地地址、对端地址和是否启用分类器。接收启动时记录早到包数量和字节数。开始关闭时的 `active` 反映当时尚未完成的操作和回调数量。
 
 ```text
 显式等待关闭 → closing → 等待 active 归零 → closed → 释放句柄 → destroying

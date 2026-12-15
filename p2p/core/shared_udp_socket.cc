@@ -8,25 +8,32 @@
 
 namespace p2p {
 
+// Keep the service budget shared across sockets. Open acquires the native
+// socket separately so every later failure follows the same cleanup path.
 SharedUdpSocket::SharedUdpSocket(base::Executor& executor,
                                  std::shared_ptr<PendingBudget> budget)
     : executor_(executor), budget_(std::move(budget)) {
   LOGI("SharedUdpSocket constructed");
 }
 
+// The last owner initiates shutdown on the executor thread. Waiting here
+// would block the executor that must complete the close.
 SharedUdpSocket::~SharedUdpSocket() {
+  // Open can fail before it transfers a socket to this wrapper.
   if (!socket_) {
     LOGI("SharedUdpSocket destroyed before acquiring a UDP socket");
     return;
   }
   const auto port = local_.port();
   LOGI("SharedUdpSocket destroying: port={}, starting async close", port);
+  // Save the receiver of WaitClosed before moving ownership into its callback.
   auto* raw = socket_.get();
   raw->Close();
   // The final callback owns the socket and must not access the wrapper.
   auto status = raw->WaitClosed([socket = std::move(socket_),
                                  closed_event = closed_event_,
                                  port](base::Status result) mutable {
+    // Release the socket before waking waiters that may stop the executor.
     socket.reset();
     if (result.ok()) {
       LOGI("SharedUdpSocket closed: port={}", port);
@@ -36,17 +43,21 @@ SharedUdpSocket::~SharedUdpSocket() {
     }
     closed_event->trigger();
   });
+  // Failure to register the waiter is distinct from a failed close result.
   if (!status.ok()) {
     LOGE("SharedUdpSocket WaitClosed failed: port={}, error={}", port,
          status.message());
   }
 }
 
+// Publish a socket only after binding and installing a single receive loop
+// for both protocol handlers and transport channels.
 base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     base::Executor& e,
     base::SocketAddress addr,
     const base::SocketOptions& opts,
     std::shared_ptr<PendingBudget> budget) {
+  // Channel IDs and early packet quotas must come from the owning service.
   if (!budget) {
     LOGE("SharedUdpSocket::Open rejected: missing service budget");
     return base::InvalidArgumentError("missing service budget");
@@ -57,6 +68,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     LOGE("SharedUdpSocket open failed: {}", udp.status().ToString());
     return udp.status();
   }
+  // From this point on, an early return lets the wrapper close the socket.
   s->socket_ = std::move(*udp);
   auto status = s->socket_->Bind(addr);
   if (!status.ok()) {
@@ -64,6 +76,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
          status.ToString());
     return status;
   }
+  // Binding to port zero lets the OS choose the port used in channel keys.
   auto local = s->socket_->LocalAddress();
   if (!local.ok()) {
     LOGE("SharedUdpSocket local address query failed: {}",
@@ -83,6 +96,8 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   // The socket owns this subscription. A strong capture would keep the
   // wrapper alive after the last channel and candidate release it.
   std::weak_ptr<SharedUdpSocket> weak = s;
+  // Lock once per batch so a callback can release the last external owner
+  // without invalidating the remaining datagrams in this dispatch.
   status = s->socket_->StartReceive(
       [weak](base::ReceiveBatch b) {
         if (auto p = weak.lock()) {
@@ -103,6 +118,9 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   return s;
 }
 
+// The returned subscription owns the callbacks. The sorted list holds weak
+// references so dropping the token also withdraws it from older snapshots
+// once any in-flight references have been released.
 SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
     int priority,
     PacketHandler handler,
@@ -118,10 +136,13 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
                  [](const auto& r) { return !r.entry.expired(); });
     packet_handlers_ = std::move(next);
   } else {
+    // No active reader needs the old layout. Reuse the vector's capacity.
     std::erase_if(*packet_handlers_,
                   [](const auto& r) { return r.entry.expired(); });
   }
   auto& handlers = *packet_handlers_;
+  // Insert after equal priorities. The shared sequence number also orders
+  // these handlers relative to channels registered at priority zero.
   auto pos =
       std::upper_bound(handlers.begin(), handlers.end(), priority,
                        [](int p, const auto& r) { return p > r.priority; });
@@ -129,8 +150,11 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
   return entry;
 }
 
+// Dispatch each datagram independently. A handler that claims one packet
+// does not prevent later packets in the batch from reaching other handlers.
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   for (auto& d : b.packets()) {
+    // Incomplete payloads or missing destination data cannot be matched safely.
     if (d.payload_truncated || d.control_truncated || !d.info.local_address) {
       // A burst of malformed datagrams must not flood the IO thread's log.
       BASE_LOG_EVERY_N_SEC(Warning, 5,
@@ -144,9 +168,11 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
     // A registration made by a callback first participates in the next packet.
     const auto limit = next_order_;
     if (packet_handlers_->empty()) {
+      // With no generic handlers, skip snapshot bookkeeping entirely.
       DispatchChannel(d, limit);
       continue;
     }
+    // Pin the list layout and check each subscription when its turn comes.
     auto snapshot = packet_handlers_;
     bool expired = false;
     bool consumed = false;
@@ -159,6 +185,8 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
       }
       // Merge the matching channel at its original priority-zero position.
       if (r.priority <= 0 && !checked_channels) {
+        // At priority zero only earlier channels are eligible. Before the
+        // first negative priority, check all remaining channels once.
         checked_channels = r.priority < 0;
         if (DispatchChannel(d, checked_channels ? limit : r.order)) {
           consumed = true;
@@ -170,17 +198,21 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
         break;
       }
     }
+    // A channel may follow the last live handler of equal or higher priority.
     if (!consumed && !checked_channels) {
       DispatchChannel(d, limit);
     }
     // Once a probe round ends, avoid scanning its expired slots forever.
     // An outer dispatch may still be traversing the same snapshot.
+    // The two expected owners are this local snapshot and the socket.
     if (expired && snapshot == packet_handlers_ && snapshot.use_count() == 2) {
       std::erase_if(*snapshot, [](const auto& r) { return r.entry.expired(); });
     }
   }
 }
 
+// Match both ends of the path. The exclusive order limit preserves the
+// position of the channel among handlers eligible for this datagram.
 bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
                                       uint64_t limit) {
   if (channels_by_pair_.empty()) {
@@ -199,6 +231,8 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
       return false;
     }
   }
+  // Channels sharing this pair use one classifier. Only the oldest member
+  // runs it, and all later members have greater registration numbers.
   const auto& first = it->second.front().handler_slot;
   if (first.order >= limit) {
     return false;
@@ -208,6 +242,8 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
   return entry && entry->handler(d);
 }
 
+// A receive error applies to the whole socket. Notify each live subscriber
+// in dispatch order even if an earlier subscriber handled the error.
 void SharedUdpSocket::DispatchError(base::Status err) {
   LOGE("SharedUdpSocket receive failed: port={}, error={}", local_.port(),
        err.ToString());
@@ -222,6 +258,7 @@ void SharedUdpSocket::DispatchError(base::Status err) {
     return a.priority != b.priority ? a.priority > b.priority
                                     : a.order < b.order;
   });
+  // An earlier callback may have detached the next subscriber.
   for (const auto& r : snapshot) {
     if (auto entry = r.entry.lock(); entry && entry->error_handler) {
       entry->error_handler(err);
@@ -229,6 +266,8 @@ void SharedUdpSocket::DispatchError(base::Status err) {
   }
 }
 
+// Hash the ordered local and peer addresses without formatting strings.
+// The map still checks full address equality when hashes collide.
 size_t SharedUdpSocket::AddressPairHash::operator()(
     const AddressPair& addresses) const noexcept {
   size_t hash = 0;
@@ -242,10 +281,13 @@ size_t SharedUdpSocket::AddressPairHash::operator()(
       const int length = ip.IsIPv4() ? 4 : 16;
       for (int i = 0; i < length; i += 4) {
         uint32_t word;
+        // The IP bytes need not be aligned for a 32-bit load.
         std::memcpy(&word, ip.data() + i, sizeof(word));
         mix(word);
       }
     }
+    // Include the scope to distinguish identical link-local IPs on different
+    // interfaces.
     mix(address.scope_id());
     mix(address.port());
   };

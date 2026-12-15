@@ -1,17 +1,73 @@
 #include "p2p/stun/stun.h"
 namespace p2p {
 
+// STUN Binding wire layout in the UDP payload (network byte order).
+// The header uses 32-bit rows. Message offsets are in bytes.
+//
+//           0               8              16              24             31
+//           +---------------+---------------+---------------+---------------+
+//        0  | Message type                  | Message length (body only)    |
+//           +---------------+---------------+---------------+---------------+
+//        4  | Magic cookie = 0x2112A442                                     |
+//           +---------------------------------------------------------------+
+//        8  |                                                               |
+//       12  | Transaction ID (96 bits, echoed in the response)              |
+//       16  |                                                               |
+//           +---------------------------------------------------------------+
+//       20  | First attribute, if present ...                               |
+//           +---------------------------------------------------------------+
+//
+// Type 0x0001 is a Binding request, 0x0101 a success response. Message length
+// includes all attribute headers and padding but excludes the 20-byte header.
+//
+// Attribute layout (offsets relative to the attribute start, pos in Decode):
+//
+//           +-------------------------------+-------------------------------+
+//       +0  | Attribute type                | Value length n (no padding)   |
+//           +-------------------------------+-------------------------------+
+//       +4  | Value (n bytes) ... followed by 0 to 3 bytes of padding       |
+//           +---------------------------------------------------------------+
+//
+// The value starts at p = pos + 4. The next attribute starts at
+// p + round_up_to_4(n). Padding is variable and can be absent.
+//
+// CHANGE-REQUEST (0x0003, n = 4) uses one 32-bit flags word:
+//
+//           +---------------------------------------------------------+-+-+-+
+//       +4  | Reserved (29 zero bits)                                 |I|P|0|
+//           +---------------------------------------------------------+-+-+-+
+//
+// I = change IP (0x04), P = change port (0x02). Both flags give 0x06.
+//
+// Address attributes (n = 8 for IPv4, 20 for IPv6):
+//
+//           +---------------+---------------+-------------------------------+
+//       +4  | Reserved = 0  | Family: 1 / 2 | Port (16 bits)                |
+//           +---------------+---------------+-------------------------------+
+//       +8  | IPv4 (4 bytes) or first 4 bytes of IPv6                       |
+//           +---------------------------------------------------------------+
+//      +12  | Remaining 12 bytes for IPv6 only (three more rows) ...        |
+//           +---------------------------------------------------------------+
+//
+// Only XOR-MAPPED-ADDRESS (0x0020) masks the port and IP. MAPPED-ADDRESS
+// (0x0001, decode only), RESPONSE-ORIGIN (0x802B) and OTHER-ADDRESS (0x802C)
+// carry plain addresses. A request with just CHANGE-REQUEST occupies 28 bytes.
+// An IPv4 response with just XOR-MAPPED-ADDRESS occupies 32 bytes.
 using Bytes = std::vector<std::byte>;
+// Append one unsigned 16-bit field, most significant byte first.
 static void Put(Bytes& b, unsigned v) {
   b.push_back(std::byte(v >> 8));
   b.push_back(std::byte(v & 255));
 }
 
+// Read a big-endian field without requiring an aligned input buffer.
 static unsigned Get(base::ConstBuffer b, size_t i) {
   return std::to_integer<unsigned>(b[i]) * 256 +
          std::to_integer<unsigned>(b[i + 1]);
 }
 
+// Write the address TLV. The value length includes the reserved byte, family,
+// port and address. All supported address sizes already end on a word boundary.
 static void Endpoint(Bytes& b, unsigned type, Address a) {
   unsigned n = a.host().IsIPv4() ? 4 : 16;
   bool mask = type == 32;
@@ -28,6 +84,8 @@ static void Endpoint(Bytes& b, unsigned type, Address a) {
   }
 }
 
+// Write the fixed header first so address encoding can reuse its mask bytes.
+// Backfill the body length once all optional attributes have been appended.
 Bytes Encode(const Message& m) {
   Bytes b;
   Put(b, m.response ? 0x101 : 1);
@@ -56,6 +114,8 @@ Bytes Encode(const Message& m) {
   return b;
 }
 
+// Validate the complete datagram before walking its attributes. Reject a
+// truncated header, inconsistent length, wrong cookie or unsupported type.
 std::optional<Message> Decode(base::ConstBuffer b) {
   if (b.size() < 20 || b.size() % 4 || Get(b, 2) + 20 != b.size() ||
       Get(b, 4) != 0x2112 || Get(b, 6) != 0xa442 ||
@@ -76,6 +136,7 @@ std::optional<Message> Decode(base::ConstBuffer b) {
     if (pos > b.size()) {
       return {};
     }
+    // CHANGE-REQUEST is allowed once per request. Only bits 2 and 1 may be set.
     if (t == 3) {
       if (changed || m.response || n != 4 || Get(b, p) ||
           (Get(b, p + 2) & ~6u)) {
@@ -87,6 +148,8 @@ std::optional<Message> Decode(base::ConstBuffer b) {
       if (!m.response || (n != 8 && n != 20) || Get(b, p) != (n == 8 ? 1 : 2)) {
         return {};
       }
+      // Undo the same bytewise mask used by Endpoint. IPv6 consumes all
+      // 16 mask bytes, including the transaction ID following the cookie.
       unsigned char raw[16]{};
       for (unsigned i = 0; i < n - 4; i++) {
         raw[i] = std::to_integer<unsigned char>(

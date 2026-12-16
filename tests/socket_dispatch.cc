@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 #include "base/logging.h"
 #include "p2p/core/transport_channel.h"
@@ -35,9 +36,8 @@ struct SharedUdpSocketTestPeer {
   }
 
   static bool Empty(const SharedUdpSocket& io) {
-    return io.channels_by_pair_.empty() &&
-           io.budget_->ids.empty() && !io.budget_->packets &&
-           !io.budget_->bytes;
+    return io.channels_by_pair_.empty() && io.budget_->ids.empty() &&
+           !io.budget_->packets && !io.budget_->bytes;
   }
 };
 
@@ -111,7 +111,8 @@ base::coro::Task<void> CheckChannelLogs(IO::Ptr io) {
   base::ReceivedDatagram d{};
   d.info.local_address = io->local();
   d.peer = Address(io->local().host(), 8002);
-  auto channel = TransportChannel::Create(io, io->local(), d.peer, ChannelId{777});
+  auto channel =
+      TransportChannel::Create(io, io->local(), d.peer, ChannelId{777});
   Check(channel.ok());
   // Fill the early queue and exceed its limit repeatedly.
   for (int i = 0; i < 200; ++i) {
@@ -341,8 +342,92 @@ void Benchmark(IO::Ptr io, int count) {
   }
   Check(received == static_cast<int>(times.size()) * iterations);
   std::sort(times.begin(), times.end());
-  std::cout << "distinct channels=" << count
-            << " create_us=" << setup << " median_ns=" << times[2] << std::endl;
+  std::cout << "distinct channels=" << count << " create_us=" << setup
+            << " median_ns=" << times[2] << std::endl;
+}
+
+constexpr int kMixedSamples = 7;
+
+template <typename F>
+double MedianNanoseconds(int iterations, F operation) {
+  auto* clock = base::Clock::Get();
+  std::array<double, kMixedSamples> samples;
+  for (auto& sample : samples) {
+    auto start = clock->Now();
+    for (int i = 0; i < iterations; ++i) {
+      operation(i);
+    }
+    sample = (clock->Now() - start).ToMicroseconds() * 1000.0 / iterations;
+  }
+  std::sort(samples.begin(), samples.end());
+  return samples[samples.size() / 2];
+}
+
+// Isolate the ownership operations from route lookup and callback execution.
+void BenchmarkReferences(IO::Ptr io) {
+  auto token = io->RegisterPacketHandler(100, [](auto&) { return false; });
+  std::weak_ptr<const void> weak = token;
+  auto copy_ns = MedianNanoseconds(500000, [&](int) {
+    auto copy = token;
+    Check(copy != nullptr);
+  });
+  auto lock_ns = MedianNanoseconds(500000, [&](int) {
+    auto locked = weak.lock();
+    Check(locked != nullptr);
+  });
+  std::cout << "references copy_ns=" << copy_ns << " lock_ns=" << lock_ns
+            << std::endl;
+}
+
+void BenchmarkMixed(IO::Ptr io, int routes, int handlers, int priority) {
+  int inspected = 0;
+  int delivered = 0;
+  std::vector<IO::Subscription> subscriptions;
+  // Register first so every priority-zero handler precedes the matching
+  // channel. A positive priority runs the same callbacks without extra lookups.
+  for (int i = 0; i < handlers; ++i) {
+    subscriptions.push_back(io->RegisterPacketHandler(priority, [&](auto&) {
+      ++inspected;
+      return false;
+    }));
+  }
+
+  auto local = io->local();
+  std::vector<Channel> channels;
+  std::vector<base::ReceivedDatagram> hits(routes);
+  for (int i = 0; i < routes; ++i) {
+    auto& d = hits[i];
+    d.info.local_address = local;
+    d.peer = Address(local.host(), 9000 + i);
+    auto channel = TransportChannel::Create(io, local, d.peer);
+    Check(channel.ok());
+    Check((*channel)
+              ->StartReceive([&](auto) { ++delivered; },
+                             [](auto) { Check(false); })
+              .ok());
+    channels.push_back(std::move(*channel));
+  }
+  auto miss = hits.front();
+  miss.peer = Address(local.host(), 8999);
+  // Warm all routes and clear expired subscriptions from the preceding case.
+  for (auto& d : hits) {
+    Peer::Dispatch(*io, d);
+  }
+  const int iterations = 100000 / (1 + handlers / 4);
+  for (bool hit : {true, false}) {
+    inspected = delivered = 0;
+    const int packets = iterations * kMixedSamples;
+    double ns = MedianNanoseconds(iterations, [&](int i) {
+      // An odd stride visits all routes in each power-of-two working set.
+      const auto& d = hit ? hits[(i * 73) & (routes - 1)] : miss;
+      Peer::Dispatch(*io, d);
+    });
+    Check(inspected == packets * handlers);
+    Check(delivered == (hit ? packets : 0));
+    std::cout << "mixed routes=" << routes << " handlers=" << handlers
+              << " priority=" << priority << " hit=" << hit
+              << " median_ns=" << ns << std::endl;
+  }
 }
 
 void BenchmarkChannel(IO::Ptr io) {
@@ -400,6 +485,14 @@ base::coro::Task<void> Run(base::Executor& e, bool benchmark) {
     BenchmarkChannel(io);
     for (int n : {1, 16, 256, 1024}) {
       Benchmark(io, n);
+    }
+    BenchmarkReferences(io);
+    for (int routes : {1, 256}) {
+      BenchmarkMixed(io, routes, 0, 0);
+      for (int handlers : {1, 8, 32}) {
+        BenchmarkMixed(io, routes, handlers, 100);
+        BenchmarkMixed(io, routes, handlers, 0);
+      }
     }
   } else {
     // Missing destination metadata should warn once for the entire burst.

@@ -101,10 +101,14 @@ coro::Task<void> Run(base::Executor& e,
                      int& code) {
   ...
   // 使用 IPv4 通配地址，端口 0 让系统自动分配本地端口。
+  // 第三个参数 {} 使用默认 SocketOptions。最后一个参数创建共享预算，
+  // 同一服务若再打开其他 Socket，应传入同一份预算以统一统计缓存和通道 ID。
   auto io = SharedUdpSocket::Open(e, {base::IpAddress::Any4(), 0}, {},
                                   std::make_shared<PendingBudget>());
   // Open 已经在失败位置记录错误，示例退出时不重复打印。
   if (!io.ok()) {
+    // io 是 StatusOr，失败时不能解引用。示例没有可继续探测的 Socket，
+    // 因此请求停止执行器，再退出当前协程。
     e.Stop();
     co_return;
   }
@@ -125,6 +129,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     const base::SocketOptions& opts,
     std::shared_ptr<PendingBudget> budget) {
   // 缺少共享状态时立即失败，此时尚未申请底层 Socket。
+  // 后续分配通道 ID 和缓存早到包都要解引用 budget，不能等到收包才检查。
   if (!budget) {
     LOGE("SharedUdpSocket::Open rejected: missing service budget");
     return base::InvalidArgumentError("missing service budget");
@@ -134,6 +139,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   // 这里只打开底层 UDP Socket，地址绑定在下一步进行。
   auto udp = base::UdpSocket::Open(e, opts);
   if (!udp.ok()) {
+    // 直接返回底层错误。此时 s->socket_ 仍为空，析构时无需发起关闭。
     LOGE("SharedUdpSocket open failed: {}", udp.status().ToString());
     return udp.status();
   }
@@ -142,6 +148,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   // 绑定调用方指定的地址，端口 0 在此时由系统分配。
   auto status = s->socket_->Bind(addr);
   if (!status.ok()) {
+    // 与 Open 失败不同，此时已持有底层对象。返回后 s 析构并启动异步关闭。
     LOGE("SharedUdpSocket bind failed: local={}, error={}", addr.ToString(),
          status.ToString());
     return status;
@@ -154,6 +161,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     return local.status();
   }
   // 缓存实际绑定结果，后续 local() 直接返回此值。
+  // 例如 0.0.0.0:0 可能变成 0.0.0.0:5000，端口已确定，IP 仍为通配地址。
   s->local_ = *local;
   ...
 }
@@ -173,10 +181,13 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     std::shared_ptr<PendingBudget> budget) {
   ...
   // IPv4 和 IPv6 的通配绑定都可能从多个本地 IP 接收数据。
+  // 例如两个包都发往端口 5000，来源也相同，只有实际目的 IP 不同。
+  // 若只看 local_ 中的通配地址，这两份包将得到相同的路由键。
   if ((addr.host() == base::IpAddress::Any4() ||
        addr.host() == base::IpAddress::Any6()) &&
       // 若底层不能提供每份包的目的地址，后续无法可靠区分本地路径。
       !s->socket_->capabilities().receive_destination) {
+    // 绑定已经成功，但接收能力不足。在安装接收回调之前就让 Open 失败。
     LOGE("SharedUdpSocket cannot receive destination metadata for {}",
          s->local_.ToString());
     return base::FailedPreconditionError(
@@ -210,14 +221,17 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   ...
   // 底层回调只保留弱引用，避免与包装对象形成强引用环。
   std::weak_ptr<SharedUdpSocket> weak = s;
+  // 只向底层订阅一次。此后增加 STUN 事务或业务通道都复用这两个入口。
   status = s->socket_->StartReceive(
       [weak](base::ReceiveBatch b) {
         // 临时强引用保证包装对象在整个批次的回调期间有效。
+        // 若最后一个持有者已经释放，lock() 返回空，直接忽略迟到的通知。
         if (auto p = weak.lock()) {
           p->DispatchPackets(b);
         }
       },
       [weak](base::Status err) {
+        // 接收错误属于整个 Socket，没有可用来筛选某条通道的数据报。
         if (auto p = weak.lock()) {
           // 底层错误需要同时通知通用处理器和业务通道。
           p->DispatchError(err);
@@ -230,6 +244,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     return status;
   }
   LOGI("SharedUdpSocket receiving: local={}", s->local_.ToString());
+  // 只有两个回调都已安装才交给调用方，拿到 s 后无需再次 StartReceive。
   return s;
 }
 ```
@@ -329,6 +344,8 @@ A 和 B 的优先级都是 100，A 的注册序号更小，所以先由 A 检查
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
   ...
  private:
+  // 通用列表和地址表都按值保存这份记录。记录负责排序和定位回调，
+  // 真正的函数对象由订阅句柄或通道 Context 保活。
   struct PacketHandlerRegistration {
     // 优先级决定先检查哪类处理器，业务通道固定为 0。
     int priority;
@@ -338,6 +355,7 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
     std::weak_ptr<const PacketHandlerCallbacks> callbacks;
   };
   // 通用处理器使用有序数组，收包时按优先级依次检查。
+  // 通道 C 只在 channels_by_pair_ 中，因此遍历这个 vector 时不会遇到 C。
   using PacketHandlerList = std::vector<PacketHandlerRegistration>;
   ...
 };
@@ -349,13 +367,19 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
  public:
   ...
+  // 公开接口只提供生命周期管理。复制句柄会延长订阅寿命，
+  // 调用方可用 reset() 释放自己的引用，不能通过 -> 直接执行回调。
   using Subscription = std::shared_ptr<const void>;
   ...
 
  private:
   ...
+  // 注册记录保留指向这个具体类型的弱引用，分发时 lock() 后即可调用。
+  // 通用订阅单独分配这个对象，业务通道把它放在 Context 内部。
   struct PacketHandlerCallbacks {
+    // 同步检查一份借用的数据报。true 结束本包分发，false 允许继续尝试。
     PacketHandler handler;
+    // 可选。底层接收失败时被调用，返回值不会影响其他订阅的错误通知。
     ReceiveErrorHandler error_handler;
   };
   ...
@@ -401,12 +425,15 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        Address expected,
                        int ms) {
   ...
+  // 协程挂起等待响应时，局部句柄仍然存活。重传沿用同一订阅和事务 ID。
   auto subscription = io->RegisterPacketHandler(
       // 控制报文处理器使用优先级 100，先于优先级 0 的业务通道。
       100,
+      // 按值保存预期来源和本次请求的 ID。两个回调共享 result 来唤醒同一协程。
       [result, expected, id = req.id](auto& d) {
         // 先比较预期回复来源。要求服务器切换回复地址时，expected 可以不同于请求目的地。
         if (d.peer != expected) {
+          // 来源不符只表示本事务不认领，后续事务仍有机会检查这一份包。
           return false;
         }
         // 来源相同仍可能属于其他事务，需要继续解码。
@@ -425,6 +452,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
       },
       // 底层接收错误也会唤醒事务，但以失败结束。
       [result](auto) {
+        // 先写入失败标志再唤醒，协程恢复时才能区分收到响应和接收失败。
         result->failed = true;
         result->ready.trigger();
       });
@@ -465,6 +493,8 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
   auto callbacks = std::make_shared<PacketHandlerCallbacks>(
       PacketHandlerCallbacks{std::move(handler), std::move(error_handler)});
   // 当旧列表正在被遍历时创建副本，保证当前包的快照不变。
+  // Socket 自己占一个强引用。若还有分发中的 snapshot，原地插入可能
+  // 导致 vector 扩容，正在使用的迭代器也会失效。
   if (packet_handlers_.use_count() > 1) {
     auto next = std::make_shared<PacketHandlerList>();
     // 为现有项和新增项预留空间，避免复制时多次扩容。
@@ -473,6 +503,7 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
     std::copy_if(packet_handlers_->begin(), packet_handlers_->end(),
                  std::back_inserter(*next),
                  [](const auto& r) { return !r.callbacks.expired(); });
+    // 后续注册和下一份包从新列表开始，当前包继续沿旧列表前进。
     packet_handlers_ = std::move(next);
   } else {
     // 没有活动快照时直接清除过期项，复用已有容量。
@@ -481,11 +512,14 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
   }
   auto& handlers = *packet_handlers_;
   // 按优先级降序找插入位置，跳过所有同级项。
+  // 例如已有 [100, 100, 0]，再注册 100 时插在 0 前面，保留同级注册顺序。
   auto pos =
       std::upper_bound(handlers.begin(), handlers.end(), priority,
                        [](int p, const auto& r) { return p > r.priority; });
   // 写入与通道共享的注册序号，返回值负责维持订阅。
   handlers.insert(pos, PacketHandlerRegistration{priority, next_order_++, callbacks});
+  // 返回时转换为 shared_ptr<const void>，共享同一控制块。
+  // 列表里只存弱引用，调用方必须保存返回值才能让回调继续生效。
   return callbacks;
 }
 ```
@@ -520,10 +554,12 @@ RegisterPacketHandler → 创建 callbacks
 // 示意函数，演示复制和释放订阅句柄。
 void ExampleSubscription(SharedUdpSocket::Ptr io,
                          SharedUdpSocket::PacketHandler handler) {
+  // 仅这一步向列表插入一条记录，省略的错误回调默认为空。
   auto subscription = io->RegisterPacketHandler(100, handler);
 
   // 两个句柄指向同一个回调对象，处理器只会被注册一次。
   auto copy = subscription;
+  // copy 仍然持有对象，下一份包到来时注册记录的弱引用仍能锁定。
   subscription.reset();
 
   // 释放最后一个外部句柄。若该回调正在执行，临时强引用仍会保护它。
@@ -586,11 +622,28 @@ base::StatusOr<std::unique_ptr<TransportChannel>> TransportChannel::Create(
     Address peer,
     ChannelId requested_id) {
   ...
+  // s 是当前通道的 Context。回调本身就存放在 Context 内，
+  // 若在这里强捕获 s，会形成自引用。分发时由锁定的别名指针保证 p 有效。
   s->packet_callbacks.handler = [p = s.get()](auto& d) { return p->Deliver(d); };
-  ...
+  // 底层接收失败时，只有应用仍在订阅，才向它转发错误。
+  s->packet_callbacks.error_handler = [p = s.get()](auto err) {
+    if (auto c = p->callbacks) {
+      // 在应用回调返回前保持活动操作计数，防止关闭时过早释放通道 ID。
+      Context::Guard guard(*p);
+      c->error(std::move(err));
+    }
+  };
+  // 第一个参数给出路由键。第三个参数与 s 共享所有权，
+  // 但指向 s 内的回调成员，这样锁定回调也会同时保活 Context。
   auto id = io->RegisterChannel({local, peer}, requested_id,
                                 {s, &s->packet_callbacks});
-  ...
+  if (!id.ok()) {
+    // 注册冲突时把错误交给调用方，不返回一条没有路由的通道。
+    return id.status();
+  }
+  // requested_id 可以是 0，必须记录 RegisterChannel 实际分配的 ID。
+  s->id = *id;
+  return std::unique_ptr<TransportChannel>(new TransportChannel(std::move(s)));
 }
 ```
 
@@ -601,9 +654,17 @@ base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
     const AddressPair& addresses,
     ChannelId id,
     const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
-  ...
+  // 先查本 Socket 的地址表。即使申请了不同的 ID，同一地址对也只能有一条通道。
+  if (channels_by_pair_.contains(addresses)) {
+    ...  // 省略冲突日志。此时还没占用 ID，失败后该 ID 仍可用于其他地址对。
+    return base::InvalidArgumentError("address pair conflict");
+  }
+  ...  // 第 5.3 节展开 ID 分配过程，只有分配成功才会继续。
+  // 登记到地址表，优先级固定为 0。next_order_ 与通用列表共用，
+  // 所以收包时可以直接比较通道和零优先级通用处理器的注册先后。
   channels_by_pair_.emplace(
       addresses, PacketHandlerRegistration{0, next_order_++, callbacks});
+  // 地址表只保存回调弱引用。ID 交给 Context 保存，收包查表时无需使用它。
   return id;
 }
 ```
@@ -626,13 +687,16 @@ base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
     ChannelId id,
     const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
   ...
+  // 到这里已确认地址对可用。共享同一 budget 的 Socket 也共用这组 ID。
   auto& b = *budget_;
   // 未指定 ID 时，从共享的下一个候选值开始尝试。
   if (!id) {
-    // 跳过零，直接尝试插入，成功时已完成占用。
+    // 0 表示自动分配，不能作为结果。insert(...).second 为 false 表示已被占用。
+    // 例如 next 为 5 且 5 已占用，循环会继续试 6，直到插入成功。
     while (!b.next || !b.ids.insert(b.next).second) {
       ++b.next;
     }
+    // 成功的候选值已在 ids 中，先赋给本通道，再推进下次分配的起点。
     id.value = b.next++;
   } else if (!b.ids.insert(id.value).second) {
     // 显式 ID 冲突时拒绝创建，不自动换号。
@@ -701,9 +765,13 @@ SharedUdpSocket
 
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
+  // 每份包单独取快照。上一份包的回调新增的注册从下一份包起才可见。
   for (auto& d : b.packets()) {
     ...
+    // 此处已跳过通用列表为空的情况。复制指针即可保留当前列表的布局。
     auto snapshot = packet_handlers_;
+    // 解引用得到 PacketHandlerList，r 只会依次引用 H、A、L。
+    // 即使地址匹配 C，也要在循环内另调 DispatchChannel() 才能找到它。
     for (const auto& r : *snapshot) {
       ...
     }
@@ -723,18 +791,109 @@ channels_by_pair_ ────► (local, peer) → C  DispatchChannel() 按地�
 
 #### C 怎样排到 A 和 L 之间？
 
-`DispatchPackets()` 可以在调用当前通用处理器之前，先调用 `DispatchChannel()`。假设前面的回调都返回 `false`，逐步看这两条路径如何配合。
+**优先级决定谁先看包，回调的返回值决定还要不要继续。** 返回 `true` 表示已经认领这份包，分发到此结束。返回 `false` 表示允许后面的处理器继续检查。
+
+沿用上例，H 是等待 STUN 响应的事务，A 是只统计包数的观察者。看同一个 Socket 收到的两份包。
+
+- **第一份是 H 等待的 STUN 响应。** H 核对来源、事务 ID 等信息后确认匹配，返回 `true`。这一份只调用 H，连 A 都不会执行。
+- **第二份是发给通道 C 的业务数据。** H 发现它不符合本次 STUN 响应的条件，返回 `false`。A 统计完包数后仍要让业务层收到数据，因此也返回 `false`。循环这才走到 L。
+
+第二份包的下一条列表记录是 L，为什么接下来执行的回调却是 C？**取出 L 和调用 L 是两个动作。程序在这两个动作之间检查通道。**
 
 ```text
-循环当前记录 r     调用该记录的回调前做什么                     本轮回调顺序
-H  (priority=100)  H 的优先级高于通道，直接调用 H               H
-A  (priority=0)    查到 C，但 C 比 A 注册得晚，先调用 A         A
-L  (priority=-1)   查到 C，C 的优先级高于 L，先调用 C           C → L
+调用 H，检查是否为本次 STUN 响应
+        ├── true  → H 已认领，本包结束
+        └── false → 继续
+        │
+        ▼
+取出 A，先查同级通道               C 比 A 注册得晚，暂不调用 C
+        │
+        ▼
+调用 A，统计包数
+        └── false → A 只观察，允许继续分发
+        │
+        ▼
+for 循环取出下一条记录 L            此时只是拿到了 L 的回调
+        │
+        ▼
+DispatchChannel() 查地址表          有没有优先级高于 L 的匹配通道？
+        │
+        ├── 匹配到有效的 C ──► 调用 C ──► 返回 true ──► break，跳过 L
+        │
+        └── 没有匹配通道 ────► 返回 false ──► 调用 L
 ```
 
-因此，**列表遍历顺序是 H → A → L，当前包的候选回调顺序是 H → A → C → L**。调用 C 时，循环变量 `r` 仍然指向 L，列表里没有插入新元素。
+**为什么在 A 前查到 C 时先执行 A，到了 L 前却先执行 C？**
 
-这是候选顺序。**任何一个处理器返回 `true`，这份包就到此为止。** 例如 H 和 A 都返回 `false`、C 返回 `true` 时，实际执行的是 `H → A → C`，L 不会被调用。
+| 比较谁 | 怎么决定谁先处理 | 结果 |
+|---|---|---|
+| A 和 C | 优先级都是 0，才需要看注册序号。A 是 1，C 是 2 | A 先于 C |
+| C 和 L | C 的优先级是 0，L 是 -1。即使 L 最早注册，也要让优先级高的先处理 | C 先于 L |
+
+合起来就是 **A 先于 C，C 先于 L**。这说明谁有权先处理这份包。只要其中一个回调认领了包，后面的回调就不会执行。
+
+#### 图中的 H、A 和 C 分别在哪一行调用？
+
+**H 和 A 都在 [第 197 行](../../p2p/core/shared_udp_socket.cc#L197) 的 `callbacks->handler(d)` 执行。** 每轮循环都从当前记录 `r` 取出回调对象，因此同一行代码第一轮调用 H，第二轮调用 A。C 走另一条路径，由 [第 192 行](../../p2p/core/shared_udp_socket.cc#L192) 进入 `DispatchChannel()`，最终在[第 271 行](../../p2p/core/shared_udp_socket.cc#L271) 调用通道回调。
+
+| 图中的动作 | 对应源码 | 这一轮发生了什么 |
+|---|---|---|
+| 调用 H，检查 STUN 响应 | [第 188 行](../../p2p/core/shared_udp_socket.cc#L188) → [第 197～200 行](../../p2p/core/shared_udp_socket.cc#L197) | H 的优先级为 100，跳过通道检查。H 返回 `true` 就退出循环，返回 `false` 则进入下一轮 |
+| 取出 A，先查同级通道 | [第 181～182 行](../../p2p/core/shared_udp_socket.cc#L181) → [第 188～192 行](../../p2p/core/shared_udp_socket.cc#L188) | 取出 A 的回调对象，再用 A 的序号 1 查通道。C 的序号为 2，[第 266～267 行](../../p2p/core/shared_udp_socket.cc#L266) 返回 `false`，尚未调用 C |
+| 调用 A，统计包数 | [第 197 行](../../p2p/core/shared_udp_socket.cc#L197) | 这次 `callbacks` 指向 A。A 计数后返回 `false`，循环继续取 L |
+| 取出 L，先调用 C | [第 192～194 行](../../p2p/core/shared_udp_socket.cc#L192) | 用本包上限 4 查通道。C 的序号 2 小于 4，C 接管本包后执行 `break`，这一轮不会走到第 197 行 |
+
+**STUN 判断和计数写在哪里？** H 的判断写在 [Bind() 注册的回调](../../p2p/stun/stun.cc#L66)中。A 是本例为了说明同级排序而设定的零优先级观察者。仓库里可以对照 [Transactions() 中的计数回调](../../tests/m2.cc#L406)，它执行 `++observed` 后返回 `false`。该测试注册的优先级是 200，本例用的是 0。
+
+```cpp
+void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
+  for (auto& d : b.packets()) {
+    ...
+    const auto limit = next_order_;  // 本包开始时为 4。
+    ...
+    bool consumed = false;
+    bool checked_channels = false;
+    // 第 181 行。上一轮没有 break，就从 [H, A, L] 中取下一条记录。
+    for (const auto& r : *snapshot) {
+      // 第 182 行。每轮重新取得回调对象，决定下面第 197 行会调用谁。
+      auto callbacks = r.callbacks.lock();
+      ...  // 省略跳过失效订阅的分支。
+
+      // 第 188 行。第一轮 H 的优先级为 100，跳过整个 if，直接到第 197 行。
+      if (r.priority <= 0 && !checked_channels) {
+        // 第二轮 A 的优先级为 0，标志为 false，传 r.order = 1。
+        // 第三轮 L 的优先级为 -1，标志为 true，传 limit = 4。
+        checked_channels = r.priority < 0;
+        // 第 192 行。A 这一轮，C 尚未轮到，返回 false，继续到第 197 行。
+        // L 这一轮，若有效通道 C 匹配，就在 DispatchChannel 内调用 C。
+        if (DispatchChannel(d, checked_channels ? limit : r.order)) {
+          consumed = true;
+          break;  // C 已接管本包，跳过 L。
+        }
+      }
+
+      // 第 197 行。第一轮调用 H 检查 STUN 响应，第二轮调用 A 计数。
+      // 第三轮只有在通道未接管本包时才会走到这里调用 L。
+      if (callbacks->handler(d)) {
+        consumed = true;
+        break;
+      }
+      // handler 返回 false 时跳过上面的 if 体，自然进入下一轮。
+    }
+    ...
+  }
+}
+```
+
+把循环取出的记录和真正调用的回调分开看，就能读出下面三种结果。
+
+| 当前包 | 循环依次取到的记录 | 实际调用的回调 |
+|---|---|---|
+| H 等待的 STUN 响应 | H | **H** |
+| 业务数据，地址对匹配有效通道 C | H → A → L | H → A → **C** |
+| H 不认领，地址对也没有匹配通道 | H → A → L | H → A → **L** |
+
+当前实现中，[TransportChannel::Context::Deliver()](../../p2p/core/transport_channel.cc#L252) 即使缓存或丢弃数据报也会返回 `true`，表示这份包已由通道接管。因此一旦调用 C，同一份包就不会再交给 L。
 
 ### 6.2 为什么检查过通道，还可能需要再查一次？
 
@@ -743,12 +902,35 @@ L  (priority=-1)   查到 C，C 的优先级高于 L，先调用 C           C �
 ```cpp
 bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
                                       uint64_t limit) {
-  ...
+  // 没有任何业务通道时，交还给 DispatchPackets() 继续尝试通用处理器。
+  if (channels_by_pair_.empty()) {
+    return false;
+  }
+  // 本地端点取自本包实际到达的目的地址，不能拿通配绑定地址代替。
+  const AddressPair addresses{*d.info.local_address, d.peer};
+  auto it = channels_by_pair_.begin();
+  if (channels_by_pair_.size() == 1) {
+    // 只有一条路由时直接比较两个端点，省去哈希计算。仍需验证地址对。
+    if (it->first != addresses) {
+      return false;
+    }
+  } else {
+    // 多条路由按完整地址对查表，无需遍历其他通道或比较 ChannelId。
+    it = channels_by_pair_.find(addresses);
+    if (it == channels_by_pair_.end()) {
+      return false;
+    }
+  }
+  // 命中地址只说明找到了 C。还要检查它能不能在这次调用中执行。
   const auto& registration = it->second;
+  // 上限不包含自身。C.order = 2，在 A 前传 1 时被挡住，在 L 前传 4 时通过。
   if (registration.order >= limit) {
     return false;
   }
-  ...
+  // 先保活 Context，再进入可能关闭通道或引发哈希表扩容的回调。
+  // lock() 失败时 && 短路，返回 false。成功时直接返回通道的处理结果。
+  auto callbacks = registration.callbacks.lock();
+  return callbacks && callbacks->handler(d);
 }
 ```
 
@@ -763,15 +945,7 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
 
 ### 6.3 为什么遇到第一个负优先级处理器时，要先查通道？
 
-沿用上例，假设 H 和 A 都不认领这份包。循环实际遍历的是 `[H, A, L]`。
-
-| 当前走到 | 执行通用回调之前做什么 | 结果 |
-|---|---|---|
-| H，优先级 100 | H 一定排在通道前面，直接调用 H | H 返回 `false`，继续 |
-| A，优先级 0 | 用 `A.order = 1` 查 C，C 的序号 2 太大 | 调用 A，A 返回 `false` |
-| L，优先级 -1 | **先不调用 L**。用 `limit = 4` 查 C，此时 `2 < 4` | C 消费数据报，结束本包 |
-
-为什么不能先调用 L？如果 L 返回 `true`，优先级更高的 C 就永远收不到这份包。为什么不能传 `L.order`？L 的序号是 0，传 0 会错误地排除 C。**跨优先级时，注册早晚不能改变优先级顺序。**
+如果沿用检查 A 时的做法，把 `L.order = 0` 传给 `DispatchChannel()`，那么 C 必须满足 `2 < 0` 才能执行。这样一来，最早注册的 L 就可以抢先消费数据报，优先级更高的 C 反而收不到包。**只有同级时才用注册先后决定顺序。** 所以在第一个有效的负优先级处理器执行前，代码改用本包的 `limit = 4`。
 
 如果地址对没有对应通道，最后一次检查就会返回 `false`，这时才调用 L。列表已经按优先级降序排列，L 后面也都是负优先级。此后新注册的通道又都满足 `order >= limit`，不能接收当前包，因此无需重复查表。
 
@@ -790,12 +964,17 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   for (auto& d : b.packets()) {
     ...
+    // 保存本包开始时的序号上限。补查时不能重新读取可能已经增长的 next_order_。
     const auto limit = next_order_;
     ...
     for (const auto& r : *snapshot) {
+      // 例如快照只有 H 和 A，H 不查通道，A 只允许比它更早注册的通道先执行。
       ...
     }
+    // 前面无人认领，且尚未用完整上限查过。两个条件缺一不可，
+    // 否则可能把已消费的包再次分发，或重复一次已经完成的查找。
     if (!consumed && !checked_channels) {
+      // 这次传 4 而非 A.order = 1，注册序号为 2 的 C 终于可以执行。
       DispatchChannel(d, limit);
     }
     ...
@@ -814,59 +993,106 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
 
 ### 6.5 对照源码看每份包的执行过程
 
-下面节选自 [DispatchPackets](../../p2p/core/shared_udp_socket.cc#L156)，省略告警和循环末尾的过期记录清理。外层 `continue` 进入下一份包，内层 `break` 只退出当前包的通用列表遍历。
+下面沿用第 6.1 节的例子，为 [DispatchPackets()](../../p2p/core/shared_udp_socket.cc#L156) 补上中文注释，仅省略告警日志。外层循环每次取一份数据报，内层循环每次取一条通用注册记录。**内层的 `break` 会结束回调遍历，之后仍要判断是否补查通道、是否清理过期记录。**
 
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
+  // ① 同一批次里的数据报可能来自不同对端，每份包都要独立匹配和分发。
   for (auto& d : b.packets()) {
+    // 载荷被截断时，处理器拿不到完整内容。控制信息被截断或缺少本地
+    // 目的地址时，无法可靠地确定 (local, peer)。三种情况都跳过整份包。
     if (d.payload_truncated || d.control_truncated || !d.info.local_address) {
+      // 省略限频告警，避免大量异常包反复打印日志。
       ...
-      continue;
+      continue;  // 外层循环：取下一份包，通用处理器和业务通道都不接收本包。
     }
+
+    // ② 在执行任何回调前，记下下一个可分配的注册序号。
+    // 例中 L、A、C、H 已用掉 0～3，所以 limit = 4。
+    // 即使回调在分发中途替换了通道，新通道的 order >= 4，也接不到本包。
     const auto limit = next_order_;
     if (packet_handlers_->empty()) {
+      // 没有通用处理器，就没有优先级需要比较，也无需保存列表快照。
+      // 直接按本包的地址对查通道。即使没匹配到，也没有其他回调可试。
       DispatchChannel(d, limit);
       continue;
     }
 
+    // ③ 复制 shared_ptr，让本轮遍历使用的列表一直存活，避免复制整个 vector。
+    // 回调期间若新增通用处理器，RegisterPacketHandler() 会改写另一份列表。
+    // 本轮仍遍历 [H, A, L]。C 只在 channels_by_pair_ 中，须单独查找。
     auto snapshot = packet_handlers_;
+    // 这三个标志只对当前包有效，处理下一份包时重新初始化。
+    // expired：本轮是否遇到了失效的弱引用，决定末尾是否需要清理列表。
     bool expired = false;
+    // consumed：是否已有回调返回 true，决定退出内层循环后能否再分发。
     bool consumed = false;
+    // checked_channels：是否已用完整的 limit 检查通道。
+    // 用零优先级处理器的 r.order 查过通道后，这个标志仍为 false。
     bool checked_channels = false;
+
+    // ④ 按优先级从高到低遍历通用记录，同级按注册先后遍历。
     for (const auto& r : *snapshot) {
+      // 快照只保留注册记录。前面的回调可能已释放当前订阅的最后一个句柄。
+      // 轮到 r 时才尝试取得强引用，成功后回调对象至少存活到本轮结束。
       auto callbacks = r.callbacks.lock();
       if (!callbacks) {
+        // 遍历中删除 vector 元素会使迭代器失效，先记下清理需求。
         expired = true;
-        continue;  // 过期记录不参与排序判断，跳到下一条通用记录。
+        continue;  // 内层循环：仍处理同一份包，只跳过这一条失效记录。
       }
 
-      // 正优先级先执行。只有当前处理器为零或负优先级，才可能轮到通道。
+      // ⑤ 先判断通道有没有资格排在当前通用处理器 r 前面。
+      // 通道优先级固定为 0。遇到 H(100) 时跳过整个 if，直接调用 H。
+      // 若已用完整的 limit 检查过，后续负优先级处理器前也无需重复查表。
       if (r.priority <= 0 && !checked_channels) {
-        // 同为 0，只允许比 r 更早注册的通道先执行，所以上限是 r.order。
-        // 首次遇到负优先级，通道一定排在 r 前面，用本包的 limit 做最后一次检查。
+        // 遇到 A(0)：标志为 false，下面传 A.order = 1。同级按先后排序，
+        // C.order = 2，2 < 1 不成立。查到了 C 也不调用它，接着调用 A。
+        //
+        // 遇到 L(-1)：标志为 true，下面传本包的 limit = 4。
+        // C 的优先级高于 L，无需比较 L.order。2 < 4 成立，先调用 C。
         checked_channels = r.priority < 0;
         if (DispatchChannel(d, checked_channels ? limit : r.order)) {
+          // C 已接管本包。记下结果，防止退出循环后再次补查通道。
           consumed = true;
-          break;
+          break;  // 此时 r 仍是 L，下面的 L 回调不会执行。
         }
       }
+
+      // ⑥ 走到这里才调用当前通用处理器。若返回 false，继续下一条记录。
+      // 例如 H 和 A 都返回 false，且本包没有匹配通道，才会走到 L 的回调。
       if (callbacks->handler(d)) {
+        // 通用处理器也可以独自认领本包。例如 H 认领 STUN 响应后，
+        // A、C、L 都不应再收到它，循环结束后也不能补查 C。
         consumed = true;
         break;
       }
     }
 
-    // 没人消费，也没遇到有效的负优先级处理器。
-    // 通道可能排在最后一个通用处理器之后，这里用完整的 limit 补查。
+    // ⑦ 如果列表只有 H 和 A，两者都返回 false，循环就结束了。
+    // 在 A 前只用上限 1 查过，排在 A 后面的 C 还没获得机会。
+    // 此时用完整的上限 4 补查。后面已没有候选回调，无需保存返回值。
     if (!consumed && !checked_channels) {
       DispatchChannel(d, limit);
     }
-    ...
+
+    // ⑧ 内层循环已结束，以下三个条件同时满足时才原地清理 vector。
+    // expired：遇到过失效记录，值得再扫描一次。
+    // snapshot == packet_handlers_：Socket 仍在使用这份列表。
+    //   如果回调期间注册了新处理器并换了列表，就让旧快照自然释放。
+    // use_count() == 2：只有 Socket 和本地 snapshot 持有这份列表。
+    //   若回调重入分发，外层循环可能仍在遍历它，此时删除元素会破坏外层遍历。
+    if (expired && snapshot == packet_handlers_ && snapshot.use_count() == 2) {
+      // 删除时重新检查每条弱引用，也能清掉本轮稍后才失效的记录。
+      std::erase_if(*snapshot,
+                    [](const auto& r) { return r.callbacks.expired(); });
+    }
+    // 本包处理完毕。下一份包重新读取 next_order_ 和当前通用列表。
   }
 }
 ```
 
-**回调中替换通道会怎样？** 假设 H 在处理当前包时关闭 C，又为同一个地址对注册新通道 N。N 的序号是 4，正好等于本包的 `limit`，所以这份包不能交给 N。下一份包会重新读取 `next_order_`，即使它在同一个接收批次里，也可以匹配 N。可对照 [CheckOrder 测试](../../tests/socket_dispatch.cc#L159)里的替换场景。
+**回调中替换通道会怎样？** 假设 H 在处理当前包时关闭 C，又为同一个地址对注册新通道 N。N 的序号是 4，正好等于本包的 `limit`，所以这份包不能交给 N。下一份包会重新读取 `next_order_`，即使它在同一个接收批次里，也可以匹配 N。可对照 [CheckOrder 测试](../../tests/socket_dispatch.cc#L163)里的替换场景。
 
 ### 6.6 一次回调里同时新增和取消订阅
 
@@ -908,22 +1134,27 @@ P2 开始
 
 ```cpp
 void SharedUdpSocket::DispatchError(base::Status err) {
+  // 这里处理整个 Socket 的接收失败，没有某一份数据报可用于筛选地址对。
   LOGE("SharedUdpSocket receive failed: port={}, error={}", local_.port(),
        err.ToString());
-  // 复制通用处理器注册记录，在临时数组中加入所有通道的注册记录。
+  // 注意这里有解引用符 *，复制出独立的 vector。接下来追加通道和排序
+  // 都只影响这份临时数组，原来的通用列表不会混入业务通道。
   auto snapshot = *packet_handlers_;
+  // 一次预留两边的总记录数，避免逐条追加通道时反复扩容。
   snapshot.reserve(snapshot.size() + channels_by_pair_.size());
   for (const auto& [addresses, registration] : channels_by_pair_) {
     snapshot.push_back(registration);
   }
   // 哈希表遍历顺序没有业务含义，用优先级和注册序号恢复通知顺序。
   std::sort(snapshot.begin(), snapshot.end(), [](const auto& a, const auto& b) {
+    // 先按优先级降序，再按两类注册共用的 order 升序。
     return a.priority != b.priority ? a.priority > b.priority
                                     : a.order < b.order;
   });
   for (const auto& r : snapshot) {
     // 前面的回调可能关闭后面的通道，因此到调用前才提升弱引用。
     if (auto callbacks = r.callbacks.lock(); callbacks && callbacks->error_handler) {
+      // 错误回调可省略。有效且提供了回调的订阅都要通知，不能在首个回调后 break。
       callbacks->error_handler(err);
     }
   }
@@ -1002,22 +1233,31 @@ bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
   if (auto c = callbacks) {
     // 进入应用回调前登记活动操作，阻止关闭流程提前释放 ID。
     Guard g(*this);
+    // 把当前包包装成长度为 1 的批次，沿用底层借用的载荷。
+    // 应用若要在回调结束后使用数据，必须在返回前复制。
     c->receive(base::ReceiveBatch({&d, 1}));
   } else if (!started && !closing) {
+    // 仅首次 StartReceive 之前允许缓存。StopReceive 后 started 仍为 true，
+    // 因而暂停期间的包不会留给下一次订阅。关闭过程中也不再入队。
     auto& b = *io->budget_;
     auto n = d.payload.size();
-    // 检查通道和服务的包数、字节数四项额度。
+    // queue.size() 和 bytes 统计本通道，b.packets 和 b.bytes 汇总整个服务。
+    // 包数尚未加一，所以用 <。字节数已把 n 加进去，所以刚好等于上限也能入队。
+    // 即使 n 为 0，空数据报仍然占一个包的位置。
     if (queue.size() < b.channel_packets && b.packets < b.total_packets &&
         bytes + n <= b.channel_bytes && b.bytes + n <= b.total_bytes) {
       // 仅在容量不足时增长，第一次最多预留 4 个位置。
       if (queue.size() == queue.capacity()) {
         const size_t capacity = queue.empty() ? 4 : queue.size() * 2;
+        // 此后按两倍增长，但预留位置数不超过单通道包数上限。
         queue.reserve(std::min(capacity, b.channel_packets));
       }
       // 复制借用的载荷。原视图在底层批次结束后失效。
       queue.push_back({d, {d.payload.begin(), d.payload.end()}});
+      // d 的元数据副本仍带着原来的借用视图，必须清空。
+      // StartReceive 取出队列项后再用 item.bytes 重建视图。
       queue.back().packet.payload = {};
-      // 入队成功后再记账。
+      // 入队后更新两层字节计数。本通道包数可由队列得到，服务总包数需单独加一。
       bytes += n;
       b.bytes += n;
       ++b.packets;
@@ -1031,6 +1271,8 @@ bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
                            b.bytes);
     }
   }
+  // 返回值告诉 DispatchPackets 本包已经由该通道接管。
+  // 即使超限丢包或应用暂停接收，也不能让低优先级处理器再次认领它。
   return true;
 }
 ```
@@ -1056,18 +1298,22 @@ t3 通过 `Pop` 取出一个包。t5 由 `Close` 一次扣除未读包数 `queue
 
 ```cpp
 TransportChannel::Context::Early TransportChannel::Context::Pop() {
-  // 先把当前包的所有权移出队列，再前进游标。
+  // 用递增前的 head 选中队首，移出载荷所有权。head 随即指向下一项。
+  // 这样每次出队都不用 erase(begin()) 搬移后面的全部元素。
   auto item = std::move(queue[head++]);
-  // 取完最后一个包后释放元数据容量。
+  // 取完最后一个包后，和空 vector 交换以释放底层存储。
+  // 开始接收后不再缓存早到包，继续保留容量也不会复用。
   if (head == queue.size()) {
     std::vector<Early>().swap(queue);
     head = 0;
   }
   // 进入用户回调前归还额度，回调中关闭只需处理剩余部分。
   auto& b = *io->budget_;
+  // 分别扣减本通道和整个服务的字节数。空包的字节数为 0，包数仍需减一。
   bytes -= item.bytes.size();
   b.bytes -= item.bytes.size();
   --b.packets;
+  // 返回值自己持有载荷，哪怕应用在回调里关闭通道，当前包也不会被清队列释放。
   return item;
 }
 ```
@@ -1088,9 +1334,12 @@ STUN 请求和业务包都经由 `SharedUdpSocket::SendBatch` 提交给底层 So
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
  public:
   ...
+  // d 是借用的批次视图。提交成功后，调用方要保持载荷有效且不修改，
+  // 直到 cb 报告完成。多个通道通过同一底层 Socket 提交发送请求。
   base::Status SendBatch(std::span<const base::Datagram> d,
                          base::UdpSocket::SendBatchCallback cb) {
-    // 直接转交给底层发送队列，包装层不复制载荷，也不经过接收处理器列表。
+    // 移交完成回调并直接返回提交状态。提交失败不会再回调，
+    // 提交成功仅表示底层接受了请求，实际发送结果由 cb 报告。
     return socket_->SendBatch(d, std::move(cb));
   }
   ...
@@ -1120,9 +1369,12 @@ base::Status TransportChannel::Context::Validate(Batch packets) {
   }
   // 每包都要校验，发现第一处错误就拒绝整个批次。
   for (auto& d : packets) {
+    // ① 远端必须与通道的 peer 完全一致，也不允许单包另行指定网卡。
     if (d.peer != peer || d.interface_index ||
+        // ② 显式提供源 IP 时，它必须与创建通道时选定的本地 IP 一致。
         (d.source_address && *d.source_address != local.host()) ||
-        // 直接检查建通道时缓存的标志，无需再次读取绑定地址。
+        // ③ 建通道时若 io->local() != local，requires_source 就为 true。
+        // 例如 Socket 绑定 0.0.0.0 而通道选定了具体 IP，此时省略源 IP 也要拒绝。
         (requires_source && !d.source_address)) {
       BASE_LOG_EVERY_N_SEC(Error, 5,
                            "TransportChannel invalid send path: id={}, "
@@ -1132,6 +1384,7 @@ base::Status TransportChannel::Context::Validate(Batch packets) {
       return base::InvalidArgumentError("wrong path");
     }
   }
+  // 整批都符合通道路径才允许后续提交。Validate 本身不向发送队列写入数据。
   return base::Status();
 }
 ```
@@ -1200,12 +1453,15 @@ coro::Task<void> Run(base::Executor& e,
   ...
   // 先拷贝事件的共享指针，后面就不需要通过 Socket 访问它。
   auto closed_event = (*io)->closed_event();
+  // 此时 io 仍持有包装对象，可以读取实际绑定地址。reset 后不能再这样访问。
   std::cout << "Primary socket: " << (*io)->local().ToString() << std::endl;
   // 等待当前探测结束，事务的局部订阅随之释放。
   auto result = co_await DetectNatType(*io, std::move(targets));
-  // 释放 StatusOr 中保存的 Socket 强引用。其他持有者必须也能退出。
+  // 释放 StatusOr 中保存的 Socket 强引用。只有最后一个持有者退出才触发析构。
+  // 若保留这份引用就先等待事件，析构无法开始，等待也就无法结束。
   io->reset();
   // 挂起当前协程，允许 Executor 继续运行，直到关闭回调触发事件。
+  // 事件独立于包装对象存活。被唤醒表示关闭回调已发出通知，结果要看关闭日志。
   co_await *closed_event;
   ...
 }
@@ -1238,7 +1494,9 @@ SharedUdpSocket::~SharedUdpSocket() {
   auto* raw = socket_.get();
   // 发起关闭，平台仍可能有未结束的异步操作。
   raw->Close();
-  // 移交底层对象的所有权，检查是否成功注册完成回调。
+  // WaitClosed 注册完成回调。移动 socket_ 使底层对象活到回调执行时，
+  // 复制 closed_event_ 和 port 使回调无需访问已经析构的包装对象。
+  // mutable 允许回调修改捕获的 unique_ptr，主动控制释放和通知的先后顺序。
   auto status = raw->WaitClosed([socket = std::move(socket_),
                                  closed_event = closed_event_,
                                  port](base::Status result) mutable {
@@ -1253,7 +1511,8 @@ SharedUdpSocket::~SharedUdpSocket() {
     // 关闭结果即使为错误，也要通知等待方资源已释放。
     closed_event->trigger();
   });
-  // 等待回调注册失败与回调执行时报告的错误分开记录。
+  // status 表示注册回调是否成功，lambda 参数 result 才是底层关闭结果。
+  // 若注册失败，这条分支只记录错误，并未在此触发 closed_event。
   if (!status.ok()) {
     LOGE("SharedUdpSocket WaitClosed failed: port={}, error={}", port,
          status.message());
@@ -1339,7 +1598,7 @@ sequenceDiagram
 
 ### 10.4 对照回归测试
 
-[CheckOrder](../../tests/socket_dispatch.cc#L159) 覆盖同级排序、负优先级、错误广播和回调中替换通道。它通过记录每次回调的字母顺序验证第 6 节的规则。
+[CheckOrder](../../tests/socket_dispatch.cc#L163) 覆盖同级排序、负优先级、错误广播和回调中替换通道。它通过记录每次回调的字母顺序验证第 6 节的规则。
 
 **回调重入**　[CheckChannelLifetime](../../tests/socket_dispatch.cc) 覆盖目标接收时销毁自身、回放第 17 包时关闭并释放剩余 15 包、回调中重新订阅、错误回调中销毁通道，以及批次末尾路径非法的情况。测试同时检查路由、ID、包数和字节数是否全部归还。
 
@@ -1359,21 +1618,31 @@ sequenceDiagram
 
 ```cpp
 Task Transactions(base::Executor& e, int count) {
+  // 省略服务端初始化。观察者和拦截器都以优先级 200 注册，观察者更早。
+  // 观察者只计数并返回 false。拦截器仅在首包时回送错误事务 ID，随后放行重传。
   ...
   {
-    ...
+    // 正常的 STUN 服务与前两个处理器共用 server，接收拦截器放行的请求。
+    StunServer service;
+    CHECK(service.Start({server}).ok());
+    // 客户端忽略事务 ID 不匹配的响应，超时后重传。第二次请求由正常服务响应。
     auto n = co_await DetectNatType(client, target, {1}, 10);
+    // 本地测试中映射地址应等于客户端地址。仅凭当前结果无法判定映射行为，
+    // attempts == 2 则验证了首发和一次重传都到达了拦截器。
     CHECK(n.mapped == client->local() &&
           n.mapping == MappingBehavior::Unknown && attempts == 2);
     // 观察者看到了首包和重传包。若拦截器先消费首包，计数就不会达到 2。
     CHECK(observed == 2);
     // 释放观察者订阅，保留服务器和其他处理器。
     observer.reset();
+    // 改用目标列表重做探测。服务和拦截器仍然有效，观察者不应再次计数。
     std::vector<Address> targets{target};
     NatDetectionResult result =
         co_await DetectNatType(client, targets, {1}, 10);
     // 又完成了一轮探测，旧计数仍为 2，说明观察者已经退出。
     CHECK(observed == 2);
+    // 同时检查第二轮确实得到一个有效结果，排除没有发起探测导致计数不变。
+    CHECK(result.probe_results.size() == 1 && result.valid_target_count == 1);
     ...
   }
   ...
@@ -1383,6 +1652,8 @@ Task Transactions(base::Executor& e, int count) {
 在已启用测试并完成构建的 CMake 构建目录中，可以单独执行 M2 用例。
 
 ```sh
+# 在构建目录执行。-C Release 指定构建配置，-R 用首尾锚点精确选择 p2p_m2。
+# --output-on-failure 在失败时显示测试程序输出，方便定位没有通过的断言。
 ctest -C Release -R "^p2p_m2$" --output-on-failure
 ```
 
@@ -1428,12 +1699,66 @@ ctest -C Release -R "^p2p_m2$" --output-on-failure
 
 ### B.2 如何复现当前版本的基准？
 
-[分发回归测试与基准](../../tests/socket_dispatch.cc) 直接回放 `ReceivedDatagram`。默认测试覆盖同批次增删订阅、同级顺序、错误广播、地址冲突、扩容后路由、不同对端隔离和地址对复用。基准只测不同地址对。Windows Release 构建目录中可用以下命令执行。
+[分发回归测试与基准](../../tests/socket_dispatch.cc) 直接回放 `ReceivedDatagram`。默认测试覆盖同批次增删订阅、同级顺序、错误广播、地址冲突、扩容后路由、不同对端隔离和地址对复用。加上 `--benchmark` 才会测量耗时。在启用了测试的 Windows 多配置 CMake 构建目录中执行以下命令。
 
 ```powershell
+# 只构建分发测试及其依赖，使用 Release 避免把调试开销计入结果。
+cmake --build . --config Release --target p2p_socket_dispatch
+# 先单独运行分发回归测试。若失败，查看输出中的断言和日志，再分析性能。
 ctest -C Release -R "^p2p_socket_dispatch$" --output-on-failure
-.\tests\Release\p2p_socket_dispatch.exe --benchmark
+# 独立运行 5 次。每次保留一份日志，便于按相同场景比较 5 次输出。
+1..5 | ForEach-Object {
+  .\tests\Release\p2p_socket_dispatch.exe --benchmark |
+    Tee-Object -FilePath "dispatch-run-$_.log"
+  # 若回调计数或投递次数校验失败，停止采样，避免使用不完整的结果。
+  if ($LASTEXITCODE -ne 0) { throw "Benchmark failed" }
+}
 ```
+
+#### B.2.1 混合分发为什么要分两组测？
+
+[BenchmarkMixed()](../../tests/socket_dispatch.cc#L382) 先注册通用处理器，再创建通道。每个通用回调只计数并返回 `false`，通道接收回调也只计数。这样可以保持两组的回调次数一致，观察第 6 章中通道检查位置带来的差异。
+
+| 组别 | 以 8 个通用处理器为例 | 每包调用 DispatchChannel() 的次数 |
+|---|---|---:|
+| 无通用处理器 | 跳过列表快照，直接按地址对分发 | 1 |
+| 全部为 100 | 8 个处理器先执行，循环后再检查通道 | 1 |
+| 全部为 0 | 每个处理器前都检查一次，但通道注册得更晚，循环后还要补查 | 9 |
+
+单通道时每次检查直接比较地址，多通道时才执行哈希查找。如果通道比某个零优先级处理器更早注册，或者有处理器提前认领了包，实际检查次数会减少。
+
+输出中 `routes` 是业务通道数，`handlers` 是通用处理器数。`hit=1` 按固定步长 73 轮流访问已注册的对端，覆盖全部通道。`hit=0` 始终访问同一个未注册端口。每组先预热，计时结束后校验通用回调和通道投递总次数。通道创建、订阅及预热均在计时范围外。
+
+#### B.2.2 本机 Windows Release 实测
+
+下表单位为**纳秒/包**。每次运行对每个混合场景测量 7 轮，取单包耗时中位数 `median_ns`。表中再取 5 次独立运行的中位数。每轮回放次数为 `100000 / (1 + handlers / 4)`，按整数除法计算。无通用处理器时只测一组，优先级不适用。
+
+| 通道数 | 通用处理器数 | 命中，优先级 100 | 命中，优先级 0 | 未命中，优先级 100 | 未命中，优先级 0 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 27.28 | 同左 | 12.53 | 同左 |
+| 1 | 1 | 45.70 | 50.10 | 25.25 | 29.35 |
+| 1 | 8 | 111.45 | 149.67 | 91.44 | 126.60 |
+| 1 | 32 | 338.13 | 479.44 | 317.70 | 450.55 |
+| 256 | 0 | 37.06 | 同左 | 10.85 | 同左 |
+| 256 | 1 | 52.69 | 64.55 | 28.08 | 33.33 |
+| 256 | 8 | 117.06 | 204.90 | 92.19 | 138.66 |
+| 256 | 32 | 342.63 | 660.79 | 314.64 | 516.43 |
+
+例如 256 条通道、8 个通用处理器命中时，两组相差约 **87.84 纳秒/包**。差值包括额外的地址查找、序号比较和分支判断。未命中组使用固定地址且不执行通道回调，适合在同一组内比较两种优先级。测试没有经过系统 UDP 收包，也没有执行 STUN 解码，无法据此直接推算应用 CPU 占用率。
+
+#### B.2.3 是否值得调整数据结构？
+
+[BenchmarkReferences()](../../tests/socket_dispatch.cc#L367) 单独测量订阅句柄上的引用计数操作。每轮执行 50 万次，采用相同的 7 轮、5 次中位数统计方式。局部强引用在每次操作结束时释放。
+
+| 输出字段 | 单次操作 | 纳秒/次 |
+|---|---|---:|
+| `copy_ns` | 复制并释放一个有效的 `shared_ptr` | 7.63 |
+| `lock_ns` | 成功提升一个 `weak_ptr` 并释放所得的强引用 | 10.52 |
+
+这些数字用于估计同类操作的量级。混合分发的计时已包含实际快照和回调引用的开销，不能再把两项相加。
+
+- **保留列表快照和弱引用。** 快照保证回调中注册新处理器时，正在遍历的列表仍然有效。逐项提升弱引用允许前面的回调取消后面的订阅。第 6.6 节展示了两者如何配合。
+- **暂缓缓存通道路由。** 当前 [STUN 事务](../../p2p/stun/stun.cc#L66) 和 [STUN 服务端](../../p2p/stun/stun.cc#L146) 都使用优先级 100，不会触发同级处理器前的重复查找。若未来有多个长期活跃的零优先级处理器，可用上表场景复测。优化时要保留回调中关闭、替换通道的语义，避免跨回调持有可能失效的哈希表迭代器。
 
 ### B.3 历史记录 · 地址查找优化
 

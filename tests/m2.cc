@@ -96,6 +96,7 @@ Task Models() {
         auto n = co_await Measure(model.a, std::ref(model), {1});
         CHECK(n.mapping == MappingBehavior(m) &&
               n.filtering == FilteringBehavior(f));
+        CHECK(n.filtering_confidence == FilteringConfidence::SingleSource);
         if (m == 1) {
           CHECK(n.nat_type() == (f == 1   ? NatType::FullCone
                                  : f == 2 ? NatType::Restricted
@@ -174,6 +175,8 @@ Task NatDetectionModels() {
           result.distinct_source_count == 2);
     CHECK(result.nat_info.network.value == 7 &&
           result.nat_info.filtering == FilteringBehavior::Unknown);
+    CHECK(result.probe_results[0].change_both == ProbeStatus::MissingAlternate);
+    CHECK(result.nat_info.filtering_confidence == FilteringConfidence::None);
     CHECK(result.nat_info.destination_dependent == (delta != 0));
     CHECK(result.nat_info.mapping == (delta == 0
                                           ? MappingBehavior::EndpointIndependent
@@ -202,12 +205,34 @@ Task NatDetectionModels() {
     CHECK(single.valid_target_count == 1 && single.distinct_source_count == 1 &&
           std::string(single.nat_info.Type()) == "Unknown");
   }
+  // A split route must not turn two agreeing bindings into symmetric NAT.
+  std::vector<Address> split{a, b, c};
+  Probe routes = [&](Address t, unsigned, Address) -> coro::Task<Reply> {
+    auto r = response(40000);
+    if (t == c) {
+      r.message->mapped = Addr("203.0.113.9", 50001);
+    }
+    co_return r;
+  };
+  auto mixed = co_await ProbeNatBehavior(split, routes, {7});
+  CHECK(mixed.multiple_public_ips);
+  auto local = mixed.nat_info.local.host();
+  auto path = SummarizeNatPath(mixed, local, mixed.nat_info.mapped->host());
+  CHECK(path.valid_target_count == 2 && !path.multiple_public_ips);
+  CHECK(path.nat_info.mapping == MappingBehavior::EndpointIndependent);
+  CHECK(!path.nat_info.destination_dependent && path.nat_info.network.value == 7);
+  CHECK(path.nat_info.detected_at == mixed.nat_info.detected_at);
+  auto other = SummarizeNatPath(mixed, local, Addr("203.0.113.9", 1).host());
+  CHECK(other.valid_target_count == 1 && other.nat_info.nat_type() == NatType::Unknown);
+  CHECK(!SummarizeNatPath(mixed, a.host(), mixed.nat_info.mapped->host()).valid_target_count);
+
   // A configured primary is also the alternate. Its traffic invalidates
   // filtering.
   Model model{3, 3, 1};
   std::vector<Address> collision{model.a, model.other};
   auto observed = co_await ProbeNatBehavior(collision, std::ref(model), {});
   CHECK(observed.nat_info.filtering == FilteringBehavior::Unknown);
+  CHECK(observed.probe_results[0].change_both == ProbeStatus::TargetOverlap);
 
   // Keep the initial reply for diagnostics when the final mapping changes.
   Model expired{3, 3, 1, true};
@@ -219,6 +244,52 @@ Task NatDetectionModels() {
   const auto& probe = unstable.probe_results.front();
   CHECK(probe.unstable_binding && probe.initial_binding.message &&
         !probe.nat_info.mapped);
+  CHECK(probe.final_check == ProbeStatus::MappingChanged);
+  CHECK(probe.nat_info.filtering_confidence == FilteringConfidence::None);
+
+  // Lose only the APDF control reply. A later successful mapping check
+  // must not retroactively turn this into evidence of APDF.
+  for (bool timeout : {false, true}) {
+    int ordinary = 0;
+    Probe lost = [&](Address t, unsigned change, Address) -> coro::Task<Reply> {
+      if (change) {
+        co_return Reply{{}, {}, true};
+      }
+      if (t == a && ++ordinary == 2) {
+        co_return Reply{{}, {}, timeout};
+      }
+      auto r = response(40000);
+      r.message->other = Addr("192.0.2.2", 3479);
+      co_return r;
+    };
+    auto r = co_await ProbeNatBehavior(primary, lost, {});
+    const auto& p = r.probe_results.front();
+    CHECK(p.change_both == ProbeStatus::Timeout &&
+          p.change_port == ProbeStatus::Timeout);
+    CHECK(p.filter_check == (timeout ? ProbeStatus::Timeout : ProbeStatus::Error));
+    CHECK(p.final_check == ProbeStatus::Success);
+    CHECK(r.nat_info.mapping == MappingBehavior::EndpointIndependent &&
+          r.nat_info.nat_type() == NatType::Unknown);
+  }
+
+  for (bool conflict : {false, true}) {
+    std::vector<Address> pair{a, c};
+    Probe ask = [&](Address t, unsigned change, Address) -> coro::Task<Reply> {
+      if (conflict && t == c && change) {
+        co_return Reply{{}, {}, true};
+      }
+      auto r = response(40000);
+      r.message->other = Addr(t == a ? "192.0.2.2" : "192.0.2.4", 3479);
+      co_return r;
+    };
+    auto r = co_await ProbeNatBehavior(pair, ask, {});
+    CHECK(r.filtering_conflict == conflict);
+    CHECK(r.nat_info.filtering_confidence ==
+          (conflict ? FilteringConfidence::None
+                    : FilteringConfidence::Corroborated));
+    CHECK(r.nat_info.nat_type() ==
+          (conflict ? NatType::Unknown : NatType::FullCone));
+  }
 }
 
 Task MultiSocket(base::Executor& e, int loops) {

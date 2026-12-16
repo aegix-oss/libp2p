@@ -165,6 +165,17 @@ static bool Alternate(const StunProbeResult& probe) {
          b.host().family() == probe.target.host().family();
 }
 
+static ProbeStatus CompareBinding(const Reply& reply, const NatInfo& n) {
+  if (!reply.message || !reply.message->mapped) {
+    return reply.timeout ? ProbeStatus::Timeout : ProbeStatus::Error;
+  }
+  if (reply.local != n.local) {
+    return ProbeStatus::LocalChanged;
+  }
+  return reply.message->mapped == n.mapped ? ProbeStatus::Success
+                                           : ProbeStatus::MappingChanged;
+}
+
 // Infer which remote sources can send through the current UDP mapping.
 // All requests go to the primary server A:p. Contacting an alternate source
 // directly could allow its reply through the NAT and bias the result. The
@@ -190,6 +201,9 @@ static Task Filter(StunProbeResult& probe,
   // OTHER-ADDRESS must supply B:q in the same address family with both
   // a different IP and a different port. A:q then isolates a port change.
   if (!Alternate(probe)) {
+    probe.change_both = probe.initial_binding.message->other
+                            ? ProbeStatus::InvalidAlternate
+                            : ProbeStatus::MissingAlternate;
     co_return;
   }
   auto b = *probe.initial_binding.message->other;
@@ -200,6 +214,7 @@ static Task Filter(StunProbeResult& probe,
   // alone can grant permission, so check all targets, including silent ones.
   for (auto endpoint : targets) {
     if (endpoint.host() == b.host() || endpoint == aq) {
+      probe.change_both = ProbeStatus::TargetOverlap;
       co_return;
     }
   }
@@ -207,27 +222,33 @@ static Task Filter(StunProbeResult& probe,
   // from B:q for the original mapping shows that a previously uncontacted
   // IP and port can reach us. Record only sources actually observed.
   auto both = co_await ask(a, 6, b);
-  if (both.message && both.message->mapped == n.mapped) {
+  probe.change_both = CompareBinding(both, n);
+  if (probe.change_both == ProbeStatus::Success) {
     probe.response_sources.push_back(b);
     n.filtering = FilteringBehavior::EndpointIndependent;
-  } else if (both.timeout) {
+  } else if (probe.change_both == ProbeStatus::Timeout) {
     // Test III: change only the reply port (0x02). If A:q succeeds after
     // B:q timed out, the peer IP appears to matter but its port does not.
     // A changed mapping or a non-timeout error leaves filtering Unknown.
     auto port = co_await ask(a, 2, aq);
-    if (port.message && port.message->mapped == n.mapped) {
+    probe.change_port = CompareBinding(port, n);
+    if (probe.change_port == ProbeStatus::Success) {
       probe.response_sources.push_back(aq);
       n.filtering = FilteringBehavior::AddressDependent;
-    } else if (port.timeout) {
+    } else if (probe.change_port == ProbeStatus::Timeout) {
       // Both alternate sources were silent. Recheck A:p to rule out a lost
       // path or an expired mapping before inferring that only the contacted
       // IP and port are allowed. Packet loss or a server that ignores change
       // requests can still produce the same observations.
       auto check = co_await ask(a, 0, a);
-      if (check.message && check.message->mapped == n.mapped) {
+      probe.filter_check = CompareBinding(check, n);
+      if (probe.filter_check == ProbeStatus::Success) {
         n.filtering = FilteringBehavior::AddressPortDependent;
       }
     }
+  }
+  if (n.filtering != FilteringBehavior::Unknown) {
+    n.filtering_confidence = FilteringConfidence::SingleSource;
   }
 }
 
@@ -280,11 +301,12 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   // or a changed baseline makes the earlier comparisons unreliable. Clear
   // both behaviors and the mapping so Summarize skips this entire probe.
   auto final = co_await ask(a, 0, a);
-  if (!final.message || final.local != n.local ||
-      final.message->mapped != n.mapped) {
+  probe.final_check = CompareBinding(final, n);
+  if (probe.final_check != ProbeStatus::Success) {
     probe.unstable_binding = true;
     n.mapping = MappingBehavior::Unknown;
     n.filtering = FilteringBehavior::Unknown;
+    n.filtering_confidence = FilteringConfidence::None;
     n.mapped.reset();
     co_return;
   }
@@ -303,7 +325,9 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
 static void Summarize(NatDetectionResult& result) {
   auto& n = result.nat_info;
   std::vector<Address> response_sources;
-  bool mapping_conflict = false, filter_conflict = false, changed = false;
+  bool mapping_conflict = false, changed = false;
+  std::optional<base::IpAddress> filter_host;
+  bool corroborated = false;
   std::optional<base::IpAddress> first_host;
   bool different_hosts = false;
 
@@ -353,8 +377,12 @@ static void Summarize(NatDetectionResult& result) {
     // Filtering is independent of mapping. A probe can classify one without
     // classifying the other, so track disagreements separately.
     if (v.filtering != FilteringBehavior::Unknown) {
-      filter_conflict |= n.filtering != FilteringBehavior::Unknown &&
-                         n.filtering != v.filtering;
+      if (!filter_host) {
+        filter_host = probe.target.host();
+      }
+      corroborated |= probe.target.host() != *filter_host;
+      result.filtering_conflict |= n.filtering != FilteringBehavior::Unknown &&
+                                   n.filtering != v.filtering;
       n.filtering = v.filtering;
     }
   }
@@ -370,8 +398,11 @@ static void Summarize(NatDetectionResult& result) {
     return;
   }
   // Conflicting filtering results invalidate only the filtering conclusion.
-  if (filter_conflict) {
+  if (result.filtering_conflict) {
     n.filtering = FilteringBehavior::Unknown;
+  } else if (filter_host) {
+    n.filtering_confidence = corroborated ? FilteringConfidence::Corroborated
+                                          : FilteringConfidence::SingleSource;
   }
   // Ordinary servers may lack OTHER-ADDRESS. If distinct primary IPs saw
   // the same public address and port, infer endpoint independence only
@@ -396,6 +427,22 @@ static void Summarize(NatDetectionResult& result) {
   if (result.multiple_public_ips) {
     n.allocation = {};
   }
+}
+
+NatDetectionResult SummarizeNatPath(const NatDetectionResult& round,
+                                    base::IpAddress local,
+                                    base::IpAddress external) {
+  NatDetectionResult result;
+  result.nat_info.network = round.nat_info.network;
+  result.nat_info.detected_at = round.nat_info.detected_at;
+  for (const auto& probe : round.probe_results) {
+    const auto& n = probe.nat_info;
+    if (n.mapped && n.local.host() == local && n.mapped->host() == external) {
+      result.probe_results.push_back(probe);
+    }
+  }
+  Summarize(result);
+  return result;
 }
 
 // Run a single detection round using the supplied Binding operation. Both

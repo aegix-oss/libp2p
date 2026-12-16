@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="392" viewBox="0 0 960 392" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="514" viewBox="0 0 960 514" role="img" aria-labelledby="title desc">
   <title id="title">UDP NAT 检测流程</title>
-  <desc id="desc">从左上角开始沿箭头阅读。所有过滤测试结束后才执行映射测试，汇总后可选补测。</desc>
+  <desc id="desc">默认模式每轮使用新主端口，先过滤再映射，汇总和补测后按出口筛选。过滤未知时最多重试两轮。</desc>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
       <path d="M0 0 L7 3.5 L0 7Z" fill="#47637c"/>
@@ -16,7 +16,7 @@
       .label { font-size: 15px; fill: #365871; font-weight: 600 }
     </style>
   </defs>
-  <rect width="960" height="392" rx="14" fill="#f8fafc"/>
+  <rect width="960" height="514" rx="14" fill="#f8fafc"/>
   <g fill="none" stroke="#47637c" stroke-width="2.2" marker-end="url(#arrow)">
     <path d="M268 58H353"/>
     <path d="M604 58H689"/>
@@ -27,16 +27,19 @@
     <path d="M268 294H353"/>
     <path d="M604 294H689"/>
     <path d="M144 334V364H816V337"/>
+    <path d="M903 334V402"/>
+    <path d="M692 446H607"/>
+    <path d="M356 446H271"/>
   </g>
   <g class="blue" transform="translate(20 18)">
     <rect width="248" height="80" rx="10"/>
     <text class="head" x="124" y="32">01   Run</text>
-    <text x="124" y="59">解析并去重 STUN 目标</text>
+    <text x="124" y="59">按轮次解析、去重目标</text>
   </g>
   <g class="blue" transform="translate(356 18)">
     <rect width="248" height="80" rx="10"/>
     <text class="head" x="124" y="32">02   SharedUdpSocket</text>
-    <text x="124" y="59">打开主 UDP Socket</text>
+    <text x="124" y="59">绑定新的主 UDP 端口</text>
   </g>
   <g class="blue" transform="translate(692 18)">
     <rect width="248" height="80" rx="10"/>
@@ -70,12 +73,28 @@
   </g>
   <g class="navy" transform="translate(692 254)">
     <rect width="248" height="80" rx="10"/>
-    <text class="head" x="124" y="32">09   nat_type()</text>
-    <text x="124" y="59">输出 NAT 类型</text>
+    <text class="head" x="124" y="32">09   检查网络出口</text>
+    <text x="124" y="59">按需筛选并重新汇总</text>
   </g>
   <text class="label" x="648" y="165">过滤完成</text>
   <text class="label" x="312" y="165">映射完成</text>
   <text class="label" x="312" y="283">是</text>
   <rect x="408" y="351" width="144" height="26" fill="#f8fafc"/>
-  <text class="label" x="480" y="369">否，直接分类</text>
+  <text class="label" x="480" y="369">否，跳过补测</text>
+  <g class="blue" transform="translate(692 406)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">10   比较轮次</text>
+    <text x="124" y="59">保留证据更完整的一轮</text>
+  </g>
+  <g class="amber" transform="translate(356 406)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">11   过滤仍未知？</text>
+    <text x="124" y="59">有剩余轮次则回到 01</text>
+  </g>
+  <text class="label" x="312" y="434">否则</text>
+  <g class="navy" transform="translate(20 406)">
+    <rect width="248" height="80" rx="10"/>
+    <text class="head" x="124" y="32">12   Selected round</text>
+    <text x="124" y="59">输出所选轮次的 NAT 类型</text>
+  </g>
 </svg>

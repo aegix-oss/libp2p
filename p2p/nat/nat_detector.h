@@ -54,6 +54,22 @@ enum class FilteringBehavior {
   AddressPortDependent
 };
 
+// Evidence strength, not a probability. Corroboration requires distinct
+// primary IPs that agree on the same socket.
+enum class FilteringConfidence { None, SingleSource, Corroborated };
+
+enum class ProbeStatus {
+  Skipped,
+  Success,
+  Timeout,
+  Error,
+  MappingChanged,
+  LocalChanged,
+  MissingAlternate,
+  InvalidAlternate,
+  TargetOverlap
+};
+
 // Pattern observed across public ports allocated on the same public IP.
 enum class PortAllocation {
   // Samples are insufficient, inconsistent, or span multiple public IPs.
@@ -105,6 +121,7 @@ struct NatInfo {
   // Probes can establish destination dependence even when they cannot
   // distinguish ADM from APDM.
   bool destination_dependent = false;
+  FilteringConfidence filtering_confidence = FilteringConfidence::None;
 
   // Compute the current classification, including any later ApplyExtra update.
   NatType nat_type() const;
@@ -157,6 +174,10 @@ struct StunProbeResult {
   // The primary mapping changed or could not be confirmed. Exclude it from
   // aggregation.
   bool unstable_binding = false;
+  ProbeStatus change_both{};
+  ProbeStatus change_port{};
+  ProbeStatus filter_check{};
+  ProbeStatus final_check{};
 };
 
 // Combined results for one primary socket, with optional secondary-socket
@@ -178,6 +199,7 @@ struct NatDetectionResult {
   std::optional<Address> extra_target;
   // Last extra binding result. Does not count toward the primary totals.
   Reply extra_binding;
+  bool filtering_conflict = false;
 };
 
 // Probe resolved targets on one fresh IPv4 socket. Complete filtering tests
@@ -196,6 +218,12 @@ base::coro::Task<NatInfo> Measure(Address, Probe, NetworkId);
 base::coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address>,
                                                       Probe,
                                                       NetworkId);
+
+// Recompute the summary using only primary probes on the given IP pair.
+// Excludes extra-socket evidence and retains the original round timestamp.
+NatDetectionResult SummarizeNatPath(const NatDetectionResult& round,
+                                    base::IpAddress local,
+                                    base::IpAddress external);
 
 // Record a binding from another local port and refine the allocation trend if
 // comparable. The primary mapping stays unchanged.

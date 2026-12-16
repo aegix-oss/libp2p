@@ -285,29 +285,17 @@ Task Channels(base::Executor& e) {
   auto x = make(a, b->local()), y = make(b, a->local());
   CHECK(x.ok() && y.ok());
   CHECK(!make(a, b->local()).ok());
-  auto classifier =
-      std::make_shared<DatagramClassifier>([](auto&) { return ChannelId{22}; });
   auto remote = Addr("127.0.0.1", 1);
-  auto c = TransportChannel::Create(a, a->local(), remote, {{22}, classifier});
-  CHECK(c.ok() &&
-        !TransportChannel::Create(b, b->local(), remote, {{22}, classifier})
-             .ok());
-  auto z = TransportChannel::Create(a, a->local(), remote, {{23}, classifier});
-  CHECK(z.ok());
+  auto c = TransportChannel::Create(a, a->local(), remote, ChannelId{22});
+  CHECK(c.ok());
+  CHECK(!TransportChannel::Create(b, b->local(), remote, ChannelId{22}).ok());
+  CHECK(!TransportChannel::Create(a, a->local(), remote, ChannelId{23}).ok());
   c->reset();
-  z->reset();
-  int classifications = 0, deliveries = 0;
+  int deliveries = 0;
   auto third = Open(e, budget);
   auto closed_event = third->closed_event();
-  *classifier = [&](auto&) {
-    ++classifications;
-    return ChannelId{23};
-  };
-  auto first = TransportChannel::Create(a, a->local(), third->local(),
-                                        {{22}, classifier});
-  auto second = TransportChannel::Create(a, a->local(), third->local(),
-                                         {{23}, classifier});
-  CHECK(first.ok() && second.ok());
+  auto second = TransportChannel::Create(a, a->local(), third->local(), ChannelId{23});
+  CHECK(second.ok());
   CHECK((*second)
             ->StartReceive(
                 [&](auto) {
@@ -320,12 +308,11 @@ Task Channels(base::Executor& e) {
   CHECK(send.ok());
   std::array<std::byte, 2> data{};
   base::ConstBuffer buf = data;
-  base::Datagram classified{{&buf, 1}, a->local()};
-  auto classified_result = co_await (*send)->async_send_batch({&classified, 1});
-  CHECK(classified_result.status.ok());
+  base::Datagram packet{{&buf, 1}, a->local()};
+  auto result = co_await (*send)->async_send_batch({&packet, 1});
+  CHECK(result.status.ok());
   co_await e.WaitFor(base::TimeDelta::FromMilliseconds(10));
-  CHECK(classifications == 1 && deliveries == 1);
-  first->reset();
+  CHECK(deliveries == 1 && !*second);
   send->reset();
   third.reset();
   co_await *closed_event;
@@ -461,6 +448,7 @@ Task Transactions(base::Executor& e, int count) {
     const auto now = base::Clock::Get()->Now();
     CHECK(n.detected_at.IsInitialized() && n.detected_at <= now);
     CHECK(cache.Lookup(client, {1}, now, ttl));
+    CHECK(!cache.Lookup(client, {}, now, ttl));
     CHECK(!cache.Lookup(server, {1}, now, ttl));
     CHECK(!cache.Lookup(client, {2}, now, ttl));
     CHECK(!cache.Lookup(client, {1}, n.detected_at - tick, ttl));

@@ -97,7 +97,7 @@ struct NetworkTag;
 using SocketId = LocalId<SocketTag>;
 // Channel routing key unique within one IO service while in use.
 using ChannelId = LocalId<ChannelTag>;
-// Only comparable within one NetworkContext lifetime; zero means no snapshot.
+// Generation from one NetworkMonitor instance. Zero disables NAT cache reuse.
 using NetworkId = LocalId<NetworkTag>;
 
 // Fill a fresh traversal ID with secure random bytes or return the random

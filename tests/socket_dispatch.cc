@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
+#include <type_traits>
 
 #include "base/logging.h"
 #include "p2p/core/transport_channel.h"
@@ -34,7 +35,7 @@ struct SharedUdpSocketTestPeer {
   }
 
   static bool Empty(const SharedUdpSocket& io) {
-    return io.channels_by_pair_.empty() && io.channel_entries_.empty() &&
+    return io.channels_by_pair_.empty() &&
            io.budget_->ids.empty() && !io.budget_->packets &&
            !io.budget_->bytes;
   }
@@ -48,6 +49,8 @@ using namespace p2p;
 using IO = SharedUdpSocket;
 using Address = base::SocketAddress;
 using Channel = std::unique_ptr<TransportChannel>;
+
+static_assert(std::is_same_v<IO::Subscription, std::shared_ptr<const void>>);
 
 void Check(bool ok) {
   if (!ok) {
@@ -108,9 +111,7 @@ base::coro::Task<void> CheckChannelLogs(IO::Ptr io) {
   base::ReceivedDatagram d{};
   d.info.local_address = io->local();
   d.peer = Address(io->local().host(), 8002);
-  ChannelOptions options;
-  options.id.value = 777;
-  auto channel = TransportChannel::Create(io, io->local(), d.peer, options);
+  auto channel = TransportChannel::Create(io, io->local(), d.peer, ChannelId{777});
   Check(channel.ok());
   // Fill the early queue and exceed its limit repeatedly.
   for (int i = 0; i < 200; ++i) {
@@ -207,49 +208,48 @@ void CheckOrder(IO::Ptr io) {
   Check(calls == "HABN");
 }
 
-void CheckIndexes(IO::Ptr io) {
+void CheckRoutes(IO::Ptr io) {
   auto local = io->local();
   base::ReceivedDatagram d{};
   d.info.local_address = local;
   d.peer = Address(local.host(), 8000);
-  uint64_t selected = 0;
-  int classifications = 0;
-  int delivered = 0;
-  auto classifier = std::make_shared<DatagramClassifier>([&](auto&) {
-    ++classifications;
-    return ChannelId{selected};
-  });
+  std::vector<uint64_t> received;
   auto create = [&](Address peer, uint64_t id) {
-    auto c = TransportChannel::Create(io, local, peer, {{id}, classifier});
-    Check(c.ok());
-    Check((*c)->StartReceive([&](auto) { ++delivered; },
+    auto c = TransportChannel::Create(io, local, peer, ChannelId{id});
+    Check(c.ok() && (*c)->id().value == id);
+    Check((*c)->StartReceive([&, id](auto) { received.push_back(id); },
                              [](auto) { Check(false); })
               .ok());
     return std::move(*c);
   };
-  auto first = create(d.peer, 10);
-  auto second = create(d.peer, 11);
-  auto other = std::make_shared<DatagramClassifier>(*classifier);
-  Check(!TransportChannel::Create(io, local, d.peer, {{12}, other}).ok());
-  Check(!TransportChannel::Create(io, local, d.peer).ok());
-  // Force both hash tables to grow, then use and erase the original nodes.
+  const auto original = d.peer;
+  auto first = create(original, 10);
+  Check(!TransportChannel::Create(io, local, original, ChannelId{11}).ok());
+  Check(!TransportChannel::Create(io, local, original).ok());
+  // A rejected route must leave the requested ID available.
+  auto second = create(Address(local.host(), 8001), 11);
+  // Grow the route table before delivering and detaching the original route.
   std::vector<Channel> extra;
   for (int i = 0; i < 512; ++i) {
     extra.push_back(create(Address(local.host(), 10000 + i), 100 + i));
   }
   Peer::Dispatch(*io, d);
-  selected = 100;
+  d.peer = second->remote_address();
   Peer::Dispatch(*io, d);
-  Check(classifications == 2 && delivered == 0);
-  first.reset();
-  selected = 11;
-  Peer::Dispatch(*io, d);
-  Check(classifications == 3 && delivered == 1);
+  d.peer = original;
   d.info.local_address = Address(local.host(), local.port(), 1);
   Peer::Dispatch(*io, d);
-  Check(classifications == 3);
-  second.reset();
-  Check(TransportChannel::Create(io, local, d.peer).ok());
+  Check((received == std::vector<uint64_t>{10, 11}));
+  d.info.local_address = local;
+  first->StopReceive();
+  Check(!TransportChannel::Create(io, local, original).ok());
+  first.reset();
+  Peer::Dispatch(*io, d);
+  auto replacement = create(original, 12);
+  Peer::Dispatch(*io, d);
+  d.peer = second->remote_address();
+  Peer::Dispatch(*io, d);
+  Check((received == std::vector<uint64_t>{10, 11, 12, 11}));
 }
 
 void CheckChannelLifetime(IO::Ptr io) {
@@ -257,19 +257,15 @@ void CheckChannelLifetime(IO::Ptr io) {
   base::ReceivedDatagram d{};
   d.info.local_address = local;
   d.peer = Address(local.host(), 9901);
-  auto classifier =
-      std::make_shared<DatagramClassifier>([](auto&) { return ChannelId{42}; });
-  auto first = TransportChannel::Create(io, local, d.peer, {{41}, classifier});
-  auto target = TransportChannel::Create(io, local, d.peer, {{42}, classifier});
-  Check(first.ok() && target.ok());
-  // Erase the selected list node while its delivery callback is executing.
+  auto target = TransportChannel::Create(io, local, d.peer, ChannelId{42});
+  Check(target.ok());
+  // Detach the route while its receive callback is running.
   Check((*target)
             ->StartReceive([&](auto) { target->reset(); },
                            [](auto) { Check(false); })
             .ok());
   Peer::Dispatch(*io, d);
   Check(!*target);
-  first->reset();
   Check(Peer::Empty(*io));
 
   auto channel = TransportChannel::Create(io, local, d.peer);
@@ -314,24 +310,18 @@ void CheckChannelLifetime(IO::Ptr io) {
   Check(!*next && Peer::Empty(*io));
 }
 
-void Benchmark(IO::Ptr io, int count, bool classified) {
+void Benchmark(IO::Ptr io, int count) {
   std::vector<Channel> channels;
   auto local = io->local();
-  auto classifier = std::make_shared<DatagramClassifier>(
-      [count](auto&) { return ChannelId{static_cast<uint64_t>(count)}; });
   base::ReceivedDatagram d{};
   d.info.local_address = local;
   int received = 0;
   auto* clock = base::Clock::Get();
   auto start = clock->Now();
   for (int i = 1; i <= count; ++i) {
-    d.peer = Address(local.host(), classified ? 9000 : 9000 + i);
-    ChannelOptions opts;
-    opts.id.value = i;
-    if (classified) {
-      opts.classifier = classifier;
-    }
-    auto c = TransportChannel::Create(io, local, d.peer, opts);
+    d.peer = Address(local.host(), 9000 + i);
+    auto c = TransportChannel::Create(io, local, d.peer,
+                                      ChannelId{static_cast<uint64_t>(i)});
     Check(c.ok());
     channels.push_back(std::move(*c));
   }
@@ -340,7 +330,7 @@ void Benchmark(IO::Ptr io, int count, bool classified) {
       channels.back()
           ->StartReceive([&](auto) { ++received; }, [](auto) { Check(false); })
           .ok());
-  const int iterations = classified ? 100000 : std::max(5000, 200000 / count);
+  const int iterations = std::max(5000, 200000 / count);
   std::array<double, 5> times;
   for (auto& t : times) {
     start = clock->Now();
@@ -351,7 +341,7 @@ void Benchmark(IO::Ptr io, int count, bool classified) {
   }
   Check(received == static_cast<int>(times.size()) * iterations);
   std::sort(times.begin(), times.end());
-  std::cout << (classified ? "classified" : "distinct") << " channels=" << count
+  std::cout << "distinct channels=" << count
             << " create_us=" << setup << " median_ns=" << times[2] << std::endl;
 }
 
@@ -409,8 +399,7 @@ base::coro::Task<void> Run(base::Executor& e, bool benchmark) {
   if (benchmark) {
     BenchmarkChannel(io);
     for (int n : {1, 16, 256, 1024}) {
-      Benchmark(io, n, false);
-      Benchmark(io, n, true);
+      Benchmark(io, n);
     }
   } else {
     // Missing destination metadata should warn once for the entire burst.
@@ -421,7 +410,7 @@ base::coro::Task<void> Run(base::Executor& e, bool benchmark) {
     CheckSnapshots(io);
     CheckOrder(io);
     Check(Peer::Empty(*io));
-    CheckIndexes(io);
+    CheckRoutes(io);
     CheckChannelLifetime(io);
   }
   Check(Peer::Empty(*io));

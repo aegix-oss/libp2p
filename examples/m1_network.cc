@@ -1,11 +1,11 @@
 #include <iostream>
 #include <stdexcept>
 #include "base/executor.h"
+#include "base/network/network_monitor.h"
 #include "p2p.h"
 int main() {
   base::Executor executor("p2p-m1");
   executor.Run([&] {
-    p2p::NetworkContext network;
     auto opened = base::NetworkMonitor::Open(executor);
     if (!opened.ok()) {
       throw std::runtime_error(opened.status().ToString());
@@ -16,12 +16,9 @@ int main() {
           if (!value.ok()) {
             throw std::runtime_error(value.status().ToString());
           }
-          auto changed = network.Update(std::move(*value));
-          if (!changed.ok()) {
-            throw std::runtime_error(changed.status().ToString());
-          }
-          std::cout << "Network generation " << network.id().value
-                    << ", interfaces " << network.snapshot()->interfaces.size()
+          const p2p::NetworkId network{value->generation};
+          std::cout << "Network generation " << network.value
+                    << ", interfaces " << value->interfaces.size()
                     << '\n';
         });
     if (!status.ok()) {

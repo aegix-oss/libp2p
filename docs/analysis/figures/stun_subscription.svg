@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="344" viewBox="0 0 1080 344" role="img" aria-labelledby="title desc">
+<title id="title">STUN 事务 A · Bind 协程 的回调所有权</title>
+<desc id="desc">注册记录弱引用回调对象。subscription 强持有一个独立的回调对象。</desc>
+<style>text{font-family:"Segoe UI","Microsoft YaHei",sans-serif;fill:#172f45;font-size:17px}.code{font-family:Consolas,"Liberation Mono",monospace;font-size:17px}.small{font-size:15px;fill:#41576b}.heading{font-size:18px;font-weight:600}.blue{fill:#174d9b}.teal{fill:#00684e}.violet{fill:#603e9c}</style>
+<rect x="1" y="1" width="1078" height="342" rx="14" fill="#fcfdff" stroke="#dce5ed" stroke-width="1.5"/>
+<rect x="20" y="58" width="292" height="228" rx="12" fill="#f0f6ff" stroke="#9fbfeb" stroke-width="1.5"/>
+<text x="38" y="88" class="heading blue" text-anchor="start">SharedUdpSocket</text>
+<text x="38" y="115" class="code" text-anchor="start">packet_handlers_</text>
+<path d="M38 131 H294" fill="none" stroke="#bbd2ef" stroke-width="1.3"/>
+<text x="38" y="161" class="code blue" text-anchor="start">PacketHandlerRegistration</text>
+<text x="38" y="222" class="code" text-anchor="start">priority = 100   order = 0</text>
+<text x="38" y="189" class="code blue" text-anchor="start">callbacks</text>
+<text x="38" y="259" class="small" text-anchor="start">按优先级找到事务 A</text>
+<text x="540" y="46" class="heading teal" text-anchor="middle">独立的回调对象</text>
+<rect x="405" y="65" width="270" height="194" rx="12" fill="#e8f8f2" stroke="#3c9c81" stroke-width="1.5"/>
+<text x="540" y="95" class="heading teal" text-anchor="middle">STUN 回调</text>
+<text x="540" y="121" class="code teal" text-anchor="middle">PacketHandlerCallbacks</text>
+<path d="M421 135 H659" fill="none" stroke="#acdacf" stroke-width="1.3"/>
+<text x="425" y="160" class="code teal" text-anchor="start">handler</text>
+<text x="425" y="182" class="small" text-anchor="start">校验来源和事务 ID</text>
+<text x="425" y="219" class="code teal" text-anchor="start">error_handler</text>
+<text x="425" y="241" class="small" text-anchor="start">标记事务失败</text>
+<rect x="768" y="58" width="292" height="228" rx="12" fill="#f6f2ff" stroke="#b6a3da" stroke-width="1.5"/>
+<text x="786" y="88" class="heading violet" text-anchor="start">STUN 事务 A · Bind 协程</text>
+<text x="786" y="115" class="small" text-anchor="start">协程局部变量</text>
+<path d="M786 131 H1042" fill="none" stroke="#d8cced" stroke-width="1.3"/>
+<text x="786" y="161" class="code violet" text-anchor="start">subscription</text>
+<text x="786" y="189" class="code" text-anchor="start">Subscription</text>
+<text x="786" y="231" class="heading violet" text-anchor="start">直接持有回调对象</text>
+<text x="786" y="259" class="small" text-anchor="start">等待响应和重试期间保持订阅</text>
+<path d="M312 183 H335 V115 H396" fill="none" stroke="#225da7" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M404 115 l-10 -6 v12 Z" fill="#225da7"/>
+<text x="357" y="101" class="blue" text-anchor="middle">弱引用</text>
+<path d="M768 155 H685" fill="none" stroke="#6842a4" stroke-width="1.3"/>
+<path d="M676 155 l10 -6 v12 Z" fill="#6842a4"/>
+<text x="729" y="141" class="violet" text-anchor="middle">强引用</text>
+<text x="540" y="289" class="small" text-anchor="middle">两个回调共享 result</text>
+<text x="540" y="313" class="small" text-anchor="middle">完成后触发 ready 唤醒协程</text>
+</svg>

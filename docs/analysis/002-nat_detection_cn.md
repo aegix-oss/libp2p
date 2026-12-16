@@ -1440,14 +1440,16 @@ ctest --test-dir build/m2 -C Debug -R '^p2p_m2$' --output-on-failure
 
 ### 9.3 业务如何读取分类结果，何时需要重新探测
 
-业务代码包含 [p2p/nat/nat_detector.h](../../p2p/nat/nat_detector.h)，链接 `P2P::nat`。调用方持有共享 Socket，`targets` 是地址向量，`context` 提供当前网络代次。先读整轮的 `nat_info`，需要定位异常时再遍历 `probe_results`。
+业务代码包含 [p2p/nat/nat_detector.h](../../p2p/nat/nat_detector.h)，链接 `P2P::nat`。调用方持有共享 Socket，`targets` 是地址向量，`monitor` 是已启动的 `base::NetworkMonitor`。先读整轮的 `nat_info`，需要定位异常时再遍历 `probe_results`。
 
 **业务调用示例**（在调用方的协程内执行）
 
 ```cpp
 // 传入地址向量会保留逐目标记录。网络代次用于判断以后能否复用该结果。
+auto sample = monitor->snapshot();
+const p2p::NetworkId network{sample.ok() ? sample->generation : 0};
 p2p::NatDetectionResult result =
-    co_await p2p::DetectNatType(socket, targets, context.id());
+    co_await p2p::DetectNatType(socket, targets, network);
 // 业务分支读取枚举，日志使用名称。两者都来自同一份整轮摘要。
 const p2p::NatType type = result.nat_info.nat_type();
 const char* name = result.nat_info.Type();

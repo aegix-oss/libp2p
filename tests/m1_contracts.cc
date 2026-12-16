@@ -2,6 +2,7 @@
 #include <iostream>
 #include <type_traits>
 #include "base/executor.h"
+#include "base/network/network_monitor.h"
 #include "p2p.h"
 #define CHECK(x)                                   \
   do {                                             \
@@ -20,33 +21,22 @@ int main() {
   CHECK(!p2p::TransactionId::Parse(std::string(32, 'z')).ok());
   CHECK(p2p::PeerId::Parse(std::string(64, 'A'))->ToString() ==
         std::string(64, 'a'));
-  p2p::NetworkContext context;
-  CHECK(!context.id() && context.snapshot() == nullptr);
-  base::NetworkSnapshot snapshot;
-  CHECK(!context.Update(snapshot).ok());
-  snapshot.generation = 1;
-  CHECK(context.Update(snapshot).value());
-  CHECK(!context.Update(snapshot).value());
-  snapshot.ipv4_routes_available = true;
-  CHECK(!context.Update(snapshot).ok());
-  snapshot.generation = 2;
-  CHECK(context.Update(snapshot).value());
-  CHECK(context.id().value == 2);
-  snapshot.generation = 1;
-  CHECK(!context.Update(snapshot).ok());
-  CHECK(context.id().value == 2);
 
   base::Executor executor;
   executor.Run([&] {
-    p2p::NetworkContext live;
+    p2p::NetworkId network{};
+    CHECK(!network);
     auto monitor = base::NetworkMonitor::Open(executor);
     CHECK(monitor.ok());
     CHECK((*monitor)
               ->Start([&](base::StatusOr<base::NetworkSnapshot> sample) {
-                CHECK(sample.ok() && live.Update(std::move(*sample)).value());
+                CHECK(sample.ok());
+                network = p2p::NetworkId{sample->generation};
               })
               .ok());
-    CHECK(live.id().value == 1 && live.snapshot());
+    auto current = (*monitor)->snapshot();
+    CHECK(current.ok() && network.value == 1 &&
+          current->generation == network.value);
     (*monitor)->Close();
     CHECK((*monitor)->WaitClosed([&](base::Status s) { CHECK(s.ok()); }).ok());
     monitor = base::CancelledError("release before stop");

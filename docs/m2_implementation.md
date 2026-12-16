@@ -87,7 +87,9 @@ build/m2/examples/nat_detect 127.0.0.1:3478
 检测时间 `detected_at` 使用 `base::Timestamp`，取自 `base::Clock::Get()->Now()`。缓存查询的当前时间和有效期分别使用 `base::Timestamp`、`base::TimeDelta`。到达有效期边界时缓存即失效。
 
 ```cpp
-auto cached = cache.Lookup(socket, context.id(), base::Clock::Get()->Now(),
+auto sample = monitor->snapshot();
+const p2p::NetworkId network{sample.ok() ? sample->generation : 0};
+auto cached = cache.Lookup(socket, network, base::Clock::Get()->Now(),
                            base::TimeDelta::FromSeconds(10));
 if (cached && cached->nat_type() == p2p::NatType::Symmetric) {
   // 业务可根据映射、过滤和端口样本选择策略。
@@ -101,7 +103,7 @@ target_link_libraries(my_tool PRIVATE
 )
 ```
 
-依赖顺序为 nat → stun → core → base。示例见 examples/nat_detect/main.cc。联合检测使用 `auto result = co_await p2p::DetectNatType(socket, targets, context.id());`，targets 是解析后的 SocketAddress 向量。result.probe_results 保存各目标观测，result.nat_info.mapped 只代表首个有效目标的映射。单目标调用 `auto info = co_await p2p::DetectNatType(socket, target, context.id());`，传入单个 `p2p::Address` 时直接得到 `NatInfo`。使用 NetworkContext 更新后的代次查询 NatCache。缓存要求原 Socket 仍然存活、对象一致、代次非零且相同、TTL 未过期。网络变化时由集成方调用 NetworkContext::Update。检测应使用未与备用端点通信的 Socket。
+依赖顺序为 nat → stun → core → base。示例见 examples/nat_detect/main.cc。联合检测使用 `auto result = co_await p2p::DetectNatType(socket, targets, network);`，targets 是解析后的 SocketAddress 向量。result.probe_results 保存各目标观测，result.nat_info.mapped 只代表首个有效目标的映射。单目标调用 `auto info = co_await p2p::DetectNatType(socket, target, network);`，传入单个 `p2p::Address` 时直接得到 `NatInfo`。查询 NatCache 时重新读取当前网络代次。缓存要求原 Socket 仍然存活、对象一致、代次非零且相同、TTL 未过期。采样失败时使用零值禁用复用，更换监控器时重置缓存。检测应使用未与备用端点通信的 Socket。
 
 服务内所有 Socket 共用同一个 PendingBudget，在 Executor 所属线程创建和销毁。每个 SharedUdpSocket 只安装一次底层接收订阅。高优先级控制消费者先匹配，业务通道按已确认的本地和远端地址分发。使用通配绑定发业务包时显式指定数据报源地址。首次订阅前按通道和服务的字节数、包数限制保留早到包，达到上限丢弃新包。正常回调借用数据，发送缓冲保留到完成。关闭示例见 tests/m2.cc 的 Channels。
 

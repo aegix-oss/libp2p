@@ -1,7 +1,7 @@
 #pragma once
 
 #include <functional>
-#include <list>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -36,11 +36,6 @@ struct PendingBudget {
 // Share one bound UDP socket, one receive subscription and one send queue. All
 // operations and final release run on the owning executor thread.
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
- private:
-  // Capture service state before Open binds and subscribes the socket.
-  SharedUdpSocket(base::Executor& executor,
-                  std::shared_ptr<PendingBudget> budget);
-
  public:
   // Strong reference held by candidates, channels and active operations.
   using Ptr = std::shared_ptr<SharedUdpSocket>;
@@ -50,19 +45,9 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
   // Optional notification for a socket-wide receive failure.
   using ReceiveErrorHandler = std::function<void(base::Status)>;
 
-  // One registered consumer. The subscription handle owns its callbacks.
-  struct PacketHandlerEntry {
-    // Higher numbers run first. Equal priorities retain registration order.
-    int priority;
-    // Return true to consume the packet and stop dispatch.
-    PacketHandler handler;
-    // Optional error callback, independent of packet matching.
-    ReceiveErrorHandler error_handler;
-  };
-
-  // Keep this token while subscribed. Releasing the last copy unregisters the
-  // handler after any active callback finishes.
-  using Subscription = std::shared_ptr<const PacketHandlerEntry>;
+  // Keep this opaque token while subscribed. Releasing the last copy
+  // unregisters the handler after any active callback finishes.
+  using Subscription = std::shared_ptr<const void>;
 
   // Start asynchronous native closure when the last strong reference goes
   // away.
@@ -102,19 +87,9 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
   }
 
  private:
-  // Channels register routes and account for pending packets on this socket.
+  // Channels use the private route API and account for pending packets.
   friend class TransportChannel;
   friend struct SharedUdpSocketTestPeer;
-
-  // Skip truncated packets and packets missing a destination. Stop at the
-  // first consumer that accepts each packet.
-  void DispatchPackets(base::ReceiveBatch);
-
-  // Match only registrations older than the supplied exclusive order limit.
-  bool DispatchChannel(const base::ReceivedDatagram&, uint64_t limit);
-
-  // Notify both sets of handlers in priority and registration order.
-  void DispatchError(base::Status);
 
   // Ordered local and peer socket addresses, including ports and scope IDs.
   struct AddressPair {
@@ -132,38 +107,51 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
     size_t operator()(const AddressPair& addresses) const noexcept;
   };
 
-  // Sort and merge handlers without owning their callbacks.
-  struct PacketHandlerSlot {
+  // Owned by a generic subscription or embedded in a channel context.
+  struct PacketHandlerCallbacks {
+    // Return true to consume the packet and stop dispatch.
+    PacketHandler handler;
+    // Optional error callback, independent of packet matching.
+    ReceiveErrorHandler error_handler;
+  };
+
+  // Higher priorities run first, with ties resolved by registration order.
+  struct PacketHandlerRegistration {
     // Priority zero is shared by channels and ordinary handlers.
     int priority;
     // Increasing sequence number also fences registrations made by callbacks.
     uint64_t order;
     // The caller retains the strong subscription handle.
-    std::weak_ptr<const PacketHandlerEntry> entry;
+    std::weak_ptr<const PacketHandlerCallbacks> callbacks;
   };
   // Weak entries let subscribers withdraw without a socket ownership cycle.
-  using PacketHandlerList = std::vector<PacketHandlerSlot>;
+  using PacketHandlerList = std::vector<PacketHandlerRegistration>;
 
-  // One live channel. List nodes remain stable when channels_by_pair_ rehashes.
-  struct ChannelEntry {
-    // Borrow the map key until the last channel for this pair closes.
-    const AddressPair* addresses;
-    // Shared classifier identity, null for an exclusive address pair.
-    const void* classifier_identity;
-    // Position of this channel in the priority-zero dispatch order.
-    PacketHandlerSlot handler_slot;
-    // Weakly forward to this channel after validating the classifier result.
-    std::weak_ptr<const PacketHandler> deliver_packet;
-  };
-  using ChannelList = std::list<ChannelEntry>;
+  // Capture service state before Open binds and subscribes the socket.
+  SharedUdpSocket(base::Executor& executor,
+                  std::shared_ptr<PendingBudget> budget);
 
- private:
-  // Ordered channels per address pair. Only the front inspects a packet.
-  std::unordered_map<AddressPair, ChannelList, AddressPairHash>
+  // Skip truncated packets and packets missing a destination. Stop at the
+  // first consumer that accepts each packet.
+  void DispatchPackets(base::ReceiveBatch);
+
+  // Match only registrations older than the supplied exclusive order limit.
+  bool DispatchChannel(const base::ReceivedDatagram&, uint64_t limit);
+
+  // Notify both sets of handlers in priority and registration order.
+  void DispatchError(base::Status);
+
+  // Only one channel may own an address pair on this socket.
+  base::StatusOr<ChannelId> RegisterChannel(
+      const AddressPair& addresses,
+      ChannelId id,
+      const std::shared_ptr<const PacketHandlerCallbacks>& callbacks);
+  // Detach the route immediately and retain the ID until operations drain.
+  void UnregisterChannel(const AddressPair& addresses);
+  void ReleaseChannelId(ChannelId id) { budget_->ids.erase(id.value); }
+
+  std::unordered_map<AddressPair, PacketHandlerRegistration, AddressPairHash>
       channels_by_pair_;
-  // Channel ID selects a stable list node for delivery and constant-time
-  // unlink.
-  std::unordered_map<uint64_t, ChannelList::iterator> channel_entries_;
   // Next order shared by both registration paths on the owner thread.
   uint64_t next_order_ = 0;
 

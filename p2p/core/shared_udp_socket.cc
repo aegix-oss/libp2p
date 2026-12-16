@@ -125,20 +125,20 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
     int priority,
     PacketHandler handler,
     ReceiveErrorHandler error_handler) {
-  auto entry = std::make_shared<PacketHandlerEntry>(PacketHandlerEntry{
-      priority, std::move(handler), std::move(error_handler)});
+  auto callbacks = std::make_shared<PacketHandlerCallbacks>(
+      PacketHandlerCallbacks{std::move(handler), std::move(error_handler)});
   // Copy only while a packet callback is iterating the previous snapshot.
   if (packet_handlers_.use_count() > 1) {
     auto next = std::make_shared<PacketHandlerList>();
     next->reserve(packet_handlers_->size() + 1);
     std::copy_if(packet_handlers_->begin(), packet_handlers_->end(),
                  std::back_inserter(*next),
-                 [](const auto& r) { return !r.entry.expired(); });
+                 [](const auto& r) { return !r.callbacks.expired(); });
     packet_handlers_ = std::move(next);
   } else {
     // No active reader needs the old layout. Reuse the vector's capacity.
     std::erase_if(*packet_handlers_,
-                  [](const auto& r) { return r.entry.expired(); });
+                  [](const auto& r) { return r.callbacks.expired(); });
   }
   auto& handlers = *packet_handlers_;
   // Insert after equal priorities. The shared sequence number also orders
@@ -146,8 +146,9 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
   auto pos =
       std::upper_bound(handlers.begin(), handlers.end(), priority,
                        [](int p, const auto& r) { return p > r.priority; });
-  handlers.insert(pos, PacketHandlerSlot{priority, next_order_++, entry});
-  return entry;
+  handlers.insert(
+      pos, PacketHandlerRegistration{priority, next_order_++, callbacks});
+  return callbacks;
 }
 
 // Dispatch each datagram independently. A handler that claims one packet
@@ -178,8 +179,8 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
     bool consumed = false;
     bool checked_channels = false;
     for (const auto& r : *snapshot) {
-      auto entry = r.entry.lock();
-      if (!entry) {
+      auto callbacks = r.callbacks.lock();
+      if (!callbacks) {
         expired = true;
         continue;
       }
@@ -193,7 +194,7 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
           break;
         }
       }
-      if (entry->handler(d)) {
+      if (callbacks->handler(d)) {
         consumed = true;
         break;
       }
@@ -202,13 +203,43 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
     if (!consumed && !checked_channels) {
       DispatchChannel(d, limit);
     }
-    // Once a probe round ends, avoid scanning its expired slots forever.
+    // Avoid scanning expired registrations after a probe round ends.
     // An outer dispatch may still be traversing the same snapshot.
     // The two expected owners are this local snapshot and the socket.
     if (expired && snapshot == packet_handlers_ && snapshot.use_count() == 2) {
-      std::erase_if(*snapshot, [](const auto& r) { return r.entry.expired(); });
+      std::erase_if(*snapshot,
+                    [](const auto& r) { return r.callbacks.expired(); });
     }
   }
+}
+
+base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
+    const AddressPair& addresses,
+    ChannelId id,
+    const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
+  if (channels_by_pair_.contains(addresses)) {
+    LOGE("TransportChannel address pair conflict: id={}, local={}, peer={}",
+         id.value, addresses.local.ToString(), addresses.peer.ToString());
+    return base::InvalidArgumentError("address pair conflict");
+  }
+  // Check conflicts before reserving an ID across all sockets of the service.
+  auto& b = *budget_;
+  if (!id) {
+    while (!b.next || !b.ids.insert(b.next).second) {
+      ++b.next;
+    }
+    id.value = b.next++;
+  } else if (!b.ids.insert(id.value).second) {
+    LOGE("TransportChannel duplicate id={}", id.value);
+    return base::InvalidArgumentError("duplicate id");
+  }
+  channels_by_pair_.emplace(
+      addresses, PacketHandlerRegistration{0, next_order_++, callbacks});
+  return id;
+}
+
+void SharedUdpSocket::UnregisterChannel(const AddressPair& addresses) {
+  channels_by_pair_.erase(addresses);
 }
 
 // Match both ends of the path. The exclusive order limit preserves the
@@ -231,15 +262,13 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
       return false;
     }
   }
-  // Channels sharing this pair use one classifier. Only the oldest member
-  // runs it, and all later members have greater registration numbers.
-  const auto& first = it->second.front().handler_slot;
-  if (first.order >= limit) {
+  const auto& registration = it->second;
+  if (registration.order >= limit) {
     return false;
   }
-  // The callback can remove its own list node or rehash either index.
-  auto entry = first.entry.lock();
-  return entry && entry->handler(d);
+  // Pin the callback before it can remove its route or rehash the map.
+  auto callbacks = registration.callbacks.lock();
+  return callbacks && callbacks->handler(d);
 }
 
 // A receive error applies to the whole socket. Notify each live subscriber
@@ -250,9 +279,9 @@ void SharedUdpSocket::DispatchError(base::Status err) {
   // Errors are rare. Merge weak snapshots here instead of scanning every
   // channel on each successful receive. Callbacks can close other channels.
   auto snapshot = *packet_handlers_;
-  snapshot.reserve(snapshot.size() + channel_entries_.size());
-  for (const auto& [id, it] : channel_entries_) {
-    snapshot.push_back(it->handler_slot);
+  snapshot.reserve(snapshot.size() + channels_by_pair_.size());
+  for (const auto& [addresses, registration] : channels_by_pair_) {
+    snapshot.push_back(registration);
   }
   std::sort(snapshot.begin(), snapshot.end(), [](const auto& a, const auto& b) {
     return a.priority != b.priority ? a.priority > b.priority
@@ -260,8 +289,9 @@ void SharedUdpSocket::DispatchError(base::Status err) {
   });
   // An earlier callback may have detached the next subscriber.
   for (const auto& r : snapshot) {
-    if (auto entry = r.entry.lock(); entry && entry->error_handler) {
-      entry->error_handler(err);
+    if (auto callbacks = r.callbacks.lock();
+        callbacks && callbacks->error_handler) {
+      callbacks->error_handler(err);
     }
   }
 }

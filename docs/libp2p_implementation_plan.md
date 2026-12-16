@@ -2,7 +2,7 @@
 
 **修订日期：2026-12-14**  
 **设计依据：[libp2p_design.md](libp2p_design.md)，v3.1 第三方 base / TransportChannel 基线；Socket 配置直接复用 base::SocketOptions。**<br>
-**状态：M1 的工程接入、公共类型、random、NetworkMonitor/NetworkContext 及 UDP/DNS 契约代码已落地。NetworkMonitor 同时提供回调与条件编译的协程 API；当前仅在本机 Windows 验证。Linux/macOS 原生运行和真实网络切换尚未验收，P4 及以后尚未实现。详见 [M1 验收记录](m1_implementation.md)。**
+**状态：M1 的工程接入、公共类型、random、NetworkMonitor 及 UDP/DNS 契约代码已落地。NetworkMonitor 同时提供回调与条件编译的协程 API；当前仅在本机 Windows 验证。Linux/macOS 原生运行和真实网络切换尚未验收，后续进展见各阶段记录。详见 [M1 验收记录](m1_implementation.md)。**
 
 实施顺序为：**确认新 API 与模块边界 → 固定并接入第三方 base → 通用扩展和运行时适配 → 原生 IO 与 P2P 数据桥接 → p2p_core Shared IO → STUN/NAT → 普通打洞完整链路 → 对称 NAT → 发布验收**。base 已有平台优化直接复用，先建立关闭 offload 的集成基线，再按实测启用和验证。
 
@@ -16,9 +16,9 @@
 |---|---|---|
 | 基础库 | 第三方 base 已具备 EventLoop、Executor、corral、Timer、UDP/TCP、DNS、地址/状态/日志等 | 直接复用，固定版本，不重写旧 Asio 运行时 |
 | CMake target | 根工程已链接 `base::base`；p2p_core 为静态库 | 随实际交付增加 target |
-| 公共头文件 | p2p.h 已改为当前 IDs/error/NetworkContext 入口 | 独立头文件编译检查已接入 |
+| 公共头文件 | p2p.h 已改为当前 IDs/error 入口 | 独立头文件编译检查已接入 |
 | network_monitor / random | 上游没有；本地已新增实现与测试 | 补齐尚未执行的平台验收 |
-| Shared IO / P2P 模块 | 公共 ID、NetworkContext 已实现；TransportChannel/SharedUdpSocket 尚未实现 | P4 起实现通道及共享 IO |
+| Shared IO / P2P 模块 | 已实现公共 ID、TransportChannel 和 SharedUdpSocket | 网络代次来自 base::NetworkMonitor |
 | 源码接入 | 通过 `add_subdirectory(libp2p)` 接入 | P9 扩展发布验收 |
 | 旧 M1、Timer 报告与 base_tmp | 旧 Asio 实现的记录或备份 | 仅作迁移参考，不能沿用为新基线通过状态 |
 
@@ -46,7 +46,7 @@ libp2p/
 以下约定贯穿全部阶段：
 
 - 通用 Status/StatusOr、地址、时间、日志及 IO 复用 base；PeerId、TransactionId、SocketId、ChannelId、NetworkId 和 P2P 错误原因放到 p2p/core，STUN 事务 ID 保留在 stun。
-- TransportChannel、SharedUdpSocket、DatagramClassifier、路由分发和 Pending 暂存放到 p2p/core；Socket 配置直接使用 base::SocketOptions，Pending 限制直接列入 Agent Config 并传值给 core 执行。数据报、批量结果、发送队列、背压、缓冲池及平台优化直接复用 base，不重复定义。
+- TransportChannel、SharedUdpSocket、路由分发和 Pending 暂存放到 p2p/core；Socket 配置直接使用 base::SocketOptions，Pending 限制直接列入 Agent Config 并传值给 core 执行。数据报、批量结果、发送队列、背压、缓冲池及平台优化直接复用 base，不重复定义。
 - network_monitor/random 可直接修改 base 实现，但不包含 P2P 类型；NAT 缓存失效、事务 Token 生成与重试决策留在 P2P。
 - 协程使用 base::coro（corral）。EventLoop 由 TaskProcessor 统一协调即时队列、一次性延迟任务和可复用 Timer。业务使用公开接口，具体选型见[设计方案第 9.2 节](libp2p_design.md#92-第三方-base-基线)。
 - 单个 P2P IO 服务采用一个 Executor 执行线程；Start() 为工作线程，Run(callback) 为当前线程。启动成功后才可提交，停止生产者后才关闭接纳。
@@ -61,7 +61,7 @@ Agent 属于上层穿透编排，TransportChannel 属于 core 数据面。完整
 
 | 模块 | 核心类（目标设计） | 主要阶段 |
 |---|---|---|
-| p2p_core | TransportChannel、SharedUdpSocket、DatagramDispatcher、PendingPackets、NetworkContext | P1/P3/P4 |
+| p2p_core | TransportChannel、SharedUdpSocket、DatagramDispatcher、PendingPackets | P1/P3/P4 |
 | p2p_stun | StunClient、StunServer、StunCodec、StunTransaction | P5 |
 | p2p_nat | NatDetector、NatCache、PortAllocationDetector | P5 |
 | p2p_socket_pool | SocketPool、UdpSocketPool | P6/P7 |
@@ -190,8 +190,8 @@ P0 原型验证同步回调链、通道关闭与 base 完成通知、必要暂�
 4. 对 Pending 和业务异步路径分别验证按需保存及生命周期；使用现有 base 存储工具时遵循所属线程规则，不建立默认业务复制队列。
 5. 验证发送受理/完成状态原样返回、发送方 payload 保活，以及 base 发送队列的 ResourceExhausted；不创建第二层等待队列或自动重试器。
 6. 接入 DnsResolver::Open/async_resolve/async_close；事务超时与解析器真正退出分开，不能假设系统 getaddrinfo 可立即取消。
-7. `GetNetworkSnapshot()` 用于独立查询。NetworkContext 使用监控器产生的非零代次快照。`NetworkMonitor` 复用 Timer 定时采样，`BASE_ENABLE_COROUTINES=ON` 时另提供 `async_wait_change()` / `async_close()`。两种模式互斥，单等待者，等待之间仅保留最新结果，取消可重等，关闭排空后析构。
-8. 在 p2p/core/network_context 中将快照映射为 NetworkId/generation；nat 使缓存失效，agent/punch 决定活动事务处理。
+7. `GetNetworkSnapshot()` 用于独立查询。`NetworkMonitor` 复用 Timer 定时采样，`BASE_ENABLE_COROUTINES=ON` 时另提供 `async_wait_change()` / `async_close()`。两种模式互斥，单等待者，等待之间仅保留最新结果，取消可重等，关闭排空后析构。
+8. 调用方用 `NetworkId{snapshot.generation}` 标识监控快照。采样失败时使用零值禁用缓存复用，更换监控器时重置缓存。agent/punch 决定活动事务处理。
 9. 测试接缝注入拒绝、错误、取消与迟到通知，并保留真实 base 回环验证。
 
 **验收条件：**
@@ -210,17 +210,17 @@ P0 原型验证同步回调链、通道关闭与 base 完成通知、必要暂�
 
 1. 实现 SharedUdpSocket，独占 base::UdpSocket 并保持一个接收订阅。复用 base 的发送调度、合批和 offload。验证接收回调内提交的发送在同一轮 Pump 完成时，存储与路由仍有效，回调不会嵌套执行。
 2. 实现同步消费者注册、优先级匹配、路由组与注销；STUN/Probe 解析器由上层注册，core 不依赖算法模块。
-3. 实现 TransportChannel、ChannelOptions、DatagramClassifier；StartReceive 登记通道回调，StopReceive 仅注销本通道，不能停止其他消费者的底层接收。
+3. 实现 TransportChannel，创建时可直接指定 ChannelId。同一 Socket 上每个地址对只注册一条通道。StartReceive 设置通道回调，StopReceive 暂停应用接收并保留路由。
 4. SendBatch/async_send_batch 做路径检查后复用 base 接口、结果与队列；记录本通道在途操作以等待关闭，但不重新结算跨通道合批结果。
 5. 创建 Socket 时直接传入 base::SocketOptions；core 暂存管理接收调用方提供的 Pending 单通道/服务总量限制值，不直接读取 Agent Config。只对发布前及首次安装业务回调前的必要早到包暂存；正常接收直接借用分发。
 6. 实现候选/通道对 SharedUdpSocket 的保活及最终关闭屏障，路由/回调避免引用环；内部操作的短期保活必须在完成后释放。
 7. 明确发布时 unique_ptr 从事务经 TraversalResult 移交给业务，提供业务保存句柄、安装回调、显式关闭的示例，并与设计第 3.1～3.3 节的框架/所有权图核对。
 
-**主要文件：** p2p/core 下的 transport_channel.h/.cc、shared_udp_socket.h/.cc、datagram_dispatcher.h/.cc、pending_packets.h/.cc、channel_options.h；Socket 配置直接使用 base::SocketOptions，不新增 IO 选项包装、重复的 datagram.h、buffer_storage、buffer_pool 或 send_scheduler 实现。
+**主要文件：** p2p/core 下的 transport_channel.h/.cc、shared_udp_socket.h/.cc、datagram_dispatcher.h/.cc、pending_packets.h/.cc；Socket 配置直接使用 base::SocketOptions，不新增 IO 选项包装、重复的 datagram.h、buffer_storage、buffer_pool 或 send_scheduler 实现。
 
 **验收条件：**
 
-- 一个底层接收入口、一个包至多分发一次；同步路径无 payload 复制，分类器/回调的借用不逃逸。
+- 一个底层接收入口、一个包至多分发一次。验证重复地址对被拒绝、不同对端独立收包。同步路径无 payload 复制，回调的借用不逃逸。
 - 业务独占通道句柄，Agent 停止后已交付通道继续收发；未接走结果句柄时触发清理，不能留下永久后台引用。
 - 多个通道共享一个 Socket；关闭一个通道不影响其他通道，只有最后一个候选/通道退出才关闭底层 Socket。
 - 通道关闭等待已受理发送及活动回调，不通过关闭共享句柄撤销单个通道；发送方缓冲保持到最终完成。
@@ -387,7 +387,7 @@ EasyTier 本地参考位置为 `E:\OSCode\EasyTier`，此前记录提交为 `0d9
 - [ ] P0：完成接口/错误码/协议常量清单、桥接原型与完整关闭决策。
 - [x] P1：根 CMake/p2p.h 接入、P2P 类型及 base 源码接入在本机验证通过。
 - [x] P2：base::coro 生命周期适配与 random 通用扩展在本机验证通过；后续 Agent/Shared IO 任务归属随对应模块验收。
-- [x] P3 代码：UDP/DNS 契约、NetworkSnapshot、NetworkMonitor 回调/协程 API 和 NetworkContext 已实现，本机验证通过。
+- [x] P3 代码：UDP/DNS 契约、NetworkSnapshot、NetworkMonitor 回调/协程 API 已实现，本机验证通过。
 - [ ] P3 完整验收：Linux/macOS 原生运行及真实网络切换尚未验证；不将此前 Android 记录用于新增协程 API。
 - [ ] P4：p2p_core Shared IO、分发、预算与关闭通过。
 - [ ] P5：STUN、NAT 工具与可控网络可用。

@@ -58,8 +58,6 @@ set(p2p_headers
   p2p.h
   p2p/core/ids.h
   p2p/core/error.h
-  p2p/core/network_context.h
-  p2p/core/channel_options.h
   p2p/core/shared_udp_socket.h
   p2p/core/transport_channel.h
   p2p/stun/stun.h

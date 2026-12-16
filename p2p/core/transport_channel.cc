@@ -1,7 +1,6 @@
 #include "p2p/core/transport_channel.h"
 
 #include <algorithm>
-#include <iterator>
 #include <utility>
 
 #include "base/logging.h"
@@ -17,25 +16,24 @@ using Batch = std::span<const base::Datagram>;
 // Pending operations can retain the same context independently of the handle.
 TransportChannel::TransportChannel(std::shared_ptr<Context> context)
     : context_(std::move(context)) {
-  LOGI("TransportChannel constructed: id={}, local={}, peer={}, classified={}",
-       context_->opts.id.value, context_->local.ToString(),
-       context_->peer.ToString(), bool(context_->opts.classifier));
+  LOGI("TransportChannel constructed: id={}, local={}, peer={}",
+       context_->id.value, context_->local.ToString(),
+       context_->peer.ToString());
 }
 
 // Detach immediately. Accepted sends may still hold the context and finish
 // after the handle is gone.
 TransportChannel::~TransportChannel() {
-  LOGI("TransportChannel destroying: id={}", context_->opts.id.value);
+  LOGI("TransportChannel destroying: id={}", context_->id.value);
   context_->Close();
 }
 
-// Validate the path and reserve its service-wide ID before publishing either
-// socket index. All registration and dispatch run on the owner thread.
+// Prepare callbacks before publishing the route on the owner thread.
 base::StatusOr<std::unique_ptr<TransportChannel>> TransportChannel::Create(
     SharedUdpSocket::Ptr io,
     Address local,
     Address peer,
-    ChannelOptions opts) {
+    ChannelId requested_id) {
   // The underlying socket may bind a wildcard, but a channel always names
   // one concrete local address and one peer.
   auto any = [](Address a) {
@@ -44,85 +42,45 @@ base::StatusOr<std::unique_ptr<TransportChannel>> TransportChannel::Create(
            a.host() == base::IpAddress::Any6();
   };
   // A concrete bind fixes both local IP and port. A wildcard fixes the port
-  // and address family. A classifier also needs an explicit nonzero ID.
+  // and address family.
   if (!io || any(peer) || any(local) ||
       local.host().family() != peer.host().family() ||
       io->local().host().family() != local.host().family() ||
       local.port() != io->local().port() ||
-      (!any(io->local()) && local != io->local()) ||
-      (opts.classifier && (!opts.id || !*opts.classifier))) {
+      (!any(io->local()) && local != io->local())) {
     LOGE(
-        "TransportChannel create rejected: invalid path or classifier, "
-        "id={}, local={}, peer={}",
-        opts.id.value, local.ToString(), peer.ToString());
-    return base::InvalidArgumentError("invalid path or classifier");
-  }
-  // An exclusive path cannot be shared. For a shared path the first channel
-  // must be able to classify packets for every member using the same object.
-  SharedUdpSocket::AddressPair addresses{local, peer};
-  auto group = io->channels_by_pair_.find(addresses);
-  if (group != io->channels_by_pair_.end() &&
-      (!opts.classifier ||
-       group->second.front().classifier_identity != opts.classifier.get())) {
-    LOGE("TransportChannel address pair conflict: id={}, local={}, peer={}",
-         opts.id.value, local.ToString(), peer.ToString());
-    return base::InvalidArgumentError("address pair conflict");
-  }
-  // Reserve an ID across all sockets using this budget. Automatic allocation
-  // skips zero and occupied IDs. A requested ID must match exactly.
-  auto& b = *io->budget_;
-  if (!opts.id) {
-    while (!b.next || !b.ids.insert(b.next).second) {
-      ++b.next;
-    }
-    opts.id.value = b.next++;
-  } else if (!b.ids.insert(opts.id.value).second) {
-    LOGE("TransportChannel duplicate id={}", opts.id.value);
-    return base::InvalidArgumentError("duplicate id");
+        "TransportChannel create rejected: invalid path, id={}, local={}, "
+        "peer={}",
+        requested_id.value, local.ToString(), peer.ToString());
+    return base::InvalidArgumentError("invalid path");
   }
   auto s = std::make_shared<Context>();
   s->io = io;
   s->local = local;
   s->peer = peer;
-  s->opts = opts;
   // Cache the bind decision once instead of comparing addresses on every send.
   s->requires_source = io->local() != local;
-  // The socket stores weak aliases to members of this fixed-address context.
-  // Locking either alias pins the context even if a callback deletes the
-  // handle.
-  s->handler.handler = [p = s.get()](auto& d) { return p->DispatchPacket(d); };
-  s->handler.error_handler = [p = s.get()](auto err) {
+  // Locking the socket's weak alias pins this context during delivery.
+  s->packet_callbacks.handler = [p = s.get()](auto& d) { return p->Deliver(d); };
+  s->packet_callbacks.error_handler = [p = s.get()](auto err) {
     // An earlier error callback may have already closed this channel.
     if (auto c = p->callbacks) {
       Context::Guard guard(*p);
       c->error(std::move(err));
     }
   };
-  SharedUdpSocket::Subscription subscription(s, &s->handler);
-  std::shared_ptr<const SharedUdpSocket::PacketHandler> delivery;
-  // A sibling can select this ID after classifying the packet. Give it a
-  // direct delivery callback so classification runs only once.
-  if (opts.classifier) {
-    s->deliver_packet = [p = s.get()](auto& d) { return p->Deliver(d); };
-    delivery = {s, &s->deliver_packet};
+  auto id = io->RegisterChannel({local, peer}, requested_id,
+                                {s, &s->packet_callbacks});
+  if (!id.ok()) {
+    return id.status();
   }
-  if (group == io->channels_by_pair_.end()) {
-    group = io->channels_by_pair_.try_emplace(addresses).first;
-  }
-  // Append in registration order. The ID index stores a stable list iterator
-  // so closing a channel never requires scanning its siblings.
-  auto& channels = group->second;
-  channels.push_back({&group->first,
-                      opts.classifier.get(),
-                      {0, io->next_order_++, subscription},
-                      delivery});
-  io->channel_entries_.emplace(opts.id.value, std::prev(channels.end()));
+  s->id = *id;
   return std::unique_ptr<TransportChannel>(new TransportChannel(std::move(s)));
 }
 
 // Both automatic and caller-supplied IDs are finalized during Create.
 ChannelId TransportChannel::id() const {
-  return context_->opts.id;
+  return context_->id;
 }
 
 // Report the concrete path IP even when the shared socket binds a wildcard.
@@ -144,7 +102,7 @@ base::Status TransportChannel::StartReceive(ReceiveCallback r,
     LOGE(
         "TransportChannel start receive rejected: id={}, missing_callback={}, "
         "already_receiving={}, closing={}",
-        s->opts.id.value, !r || !e, bool(s->callbacks), s->closing);
+        s->id.value, !r || !e, bool(s->callbacks), s->closing);
     return base::FailedPreconditionError("invalid subscription");
   }
   // Install both callbacks before replay so a nested receive sees the same
@@ -153,7 +111,7 @@ base::Status TransportChannel::StartReceive(ReceiveCallback r,
       Context::Callbacks{std::move(r), std::move(e)});
   s->started = true;
   LOGI("TransportChannel receiving: id={}, queued_packets={}, queued_bytes={}",
-       s->opts.id.value, s->queue.size() - s->head, s->bytes);
+       s->id.value, s->queue.size() - s->head, s->bytes);
   Context::Guard guard(*s);
   while (!s->queue.empty()) {
     // Move ownership out before calling user code. A nested close can
@@ -174,7 +132,7 @@ void TransportChannel::StopReceive() {
   if (!context_->callbacks) {
     return;
   }
-  LOGI("TransportChannel receive stopped: id={}", context_->opts.id.value);
+  LOGI("TransportChannel receive stopped: id={}", context_->id.value);
   context_->callbacks.reset();
 }
 
@@ -189,7 +147,7 @@ base::Status TransportChannel::SendBatch(Batch d, SendBatchCallback cb) {
   if (!cb) {
     BASE_LOG_EVERY_N_SEC(Error, 5,
                          "TransportChannel missing send completion: id={}",
-                         s->opts.id.value);
+                         s->id.value);
     return base::InvalidArgumentError("missing completion");
   }
   // Reserve one active operation before submission. Rejected batches never
@@ -204,7 +162,7 @@ base::Status TransportChannel::SendBatch(Batch d, SendBatchCallback cb) {
         if (!result.status.ok()) {
           BASE_LOG_EVERY_N_SEC(Error, 5,
                                "TransportChannel send failed: id={}, error={}",
-                               s->opts.id.value, result.status.ToString());
+                               s->id.value, result.status.ToString());
         }
         cb(std::move(result));
       });
@@ -212,7 +170,7 @@ base::Status TransportChannel::SendBatch(Batch d, SendBatchCallback cb) {
     --s->active;
     BASE_LOG_EVERY_N_SEC(Error, 5,
                          "TransportChannel send rejected: id={}, error={}",
-                         s->opts.id.value, st.ToString());
+                         s->id.value, st.ToString());
   }
   return st;
 }
@@ -233,9 +191,9 @@ coro::Task<void> TransportChannel::async_close() {
 // a second release of the ID or a second notification to waiters.
 void TransportChannel::Context::Finish() {
   if (closing && !active && io) {
-    io->budget_->ids.erase(opts.id.value);
+    io->ReleaseChannelId(id);
     io.reset();
-    LOGI("TransportChannel closed: id={}", opts.id.value);
+    LOGI("TransportChannel closed: id={}", id.value);
     // Waiters may resume immediately. Finish all cleanup before signaling.
     done.trigger();
   }
@@ -266,17 +224,9 @@ void TransportChannel::Context::Close() {
   }
   closing = true;
   LOGI("TransportChannel closing: id={}, active={}, queued_packets={}",
-       opts.id.value, active, queue.size() - head);
+       id.value, active, queue.size() - head);
   callbacks.reset();
-  // Use the ID index to unlink just this channel. Removing the first node
-  // automatically promotes the next member to handle classification.
-  auto entry = io->channel_entries_.find(opts.id.value);
-  auto group = io->channels_by_pair_.find({local, peer});
-  group->second.erase(entry->second);
-  io->channel_entries_.erase(entry);
-  if (group->second.empty()) {
-    io->channels_by_pair_.erase(group);
-  }
+  io->UnregisterChannel({local, peer});
   if (!queue.empty()) {
     // Pop already refunded the prefix. Return only unread packets and
     // their remaining bytes, including when close interrupts replay.
@@ -295,42 +245,6 @@ void TransportChannel::Context::Close() {
 coro::Task<void> TransportChannel::Context::Wait(std::shared_ptr<Context> s) {
   s->Close();
   co_await s->done;
-}
-
-// The address pair has claimed this packet. Returning true stops further
-// dispatch even when the classifier cannot select a live recipient.
-bool TransportChannel::Context::DispatchPacket(
-    const base::ReceivedDatagram& d) {
-  // DispatchChannel has already matched the local and peer addresses.
-  if (!opts.classifier) {
-    return Deliver(d);
-  }
-  // User classification can reenter Close. Keep io available for the lookup.
-  Guard g(*this);
-  // Classify once for the whole address pair. A missing or out-of-group
-  // ID consumes the packet here so another channel cannot claim it.
-  auto id = (*opts.classifier)(d);
-  if (!id) {
-    return true;
-  }
-  // The current channel already matches both the pair and the classifier.
-  if (id.value == opts.id.value) {
-    return Deliver(d);
-  }
-  // IDs span multiple paths. Reject a result from another address pair or
-  // another classifier, even when that ID is valid on this socket.
-  auto it = io->channel_entries_.find(id.value);
-  if (it != io->channel_entries_.end()) {
-    const auto& target = *it->second;
-    if (target.addresses->local == local && target.addresses->peer == peer &&
-        target.classifier_identity == opts.classifier.get()) {
-      // The callback can close the selected channel and erase this node.
-      if (auto deliver = target.deliver_packet.lock()) {
-        (*deliver)(d);
-      }
-    }
-  }
-  return true;
 }
 
 // An active receiver borrows the payload for this call only. Hold a local
@@ -364,7 +278,7 @@ bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
                            "TransportChannel early packet dropped: id={}, "
                            "size={}, channel_packets={}, channel_bytes={}, "
                            "total_packets={}, total_bytes={}",
-                           opts.id.value, n, queue.size(), bytes, b.packets,
+                           id.value, n, queue.size(), bytes, b.packets,
                            b.bytes);
     }
   }
@@ -376,7 +290,7 @@ bool TransportChannel::Context::Deliver(const base::ReceivedDatagram& d) {
 base::Status TransportChannel::Context::Validate(Batch packets) {
   if (closing) {
     BASE_LOG_EVERY_N_SEC(Error, 5, "TransportChannel send after close: id={}",
-                         opts.id.value);
+                         id.value);
     return base::FailedPreconditionError("channel closed");
   }
   // A wildcard bind requires the channel's source IP on every packet.
@@ -388,7 +302,7 @@ base::Status TransportChannel::Context::Validate(Batch packets) {
       BASE_LOG_EVERY_N_SEC(Error, 5,
                            "TransportChannel invalid send path: id={}, "
                            "local={}, expected_peer={}, actual_peer={}",
-                           opts.id.value, local.ToString(), peer.ToString(),
+                           id.value, local.ToString(), peer.ToString(),
                            d.peer.ToString());
       return base::InvalidArgumentError("wrong path");
     }
@@ -411,7 +325,7 @@ coro::Task<base::SendBatchResult> TransportChannel::Context::Send(
   if (!result.status.ok()) {
     BASE_LOG_EVERY_N_SEC(Error, 5,
                          "TransportChannel async send failed: id={}, error={}",
-                         s->opts.id.value, result.status.ToString());
+                         s->id.value, result.status.ToString());
   }
   co_return result;
 }

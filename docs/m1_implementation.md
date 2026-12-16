@@ -14,12 +14,12 @@ libp2p 现仅支持源码接入。下文安装相关的验收结果仅记录 M1 
 
 | 工作 | 当前实现 |
 |---|---|
-| 根工程 | 链接 base::base；p2p_core 为包含 IDs/NetworkContext 的真实静态库 |
+| 根工程 | 链接 base::base，p2p_core 提供公共 ID 和通道实现 |
 | 公开入口 | p2p.h 仅包含已实现 P2P 头文件，清除旧 Asio/失效 base include |
 | 依赖 | 复用父工程的 base 目标，缺失时通过 FetchContent 获取 |
 | 安全随机源 | **本地新增** base/random.h/.cc，系统安全随机及短读/失败处理 |
 | 网络监控 | **本地新增** base/network/network_monitor.h/.cc、network_snapshot.cc |
-| P2P 公共类型 | p2p/core/ids.h/.cc、error.h、network_context.h/.cc |
+| P2P 公共类型 | p2p/core/ids.h/.cc、error.h |
 | 验证/示例 | base 扩展测试、独立头文件、P2P 契约/真实 IO、安装消费和网络示例 |
 | 尚未实现 | TransportChannel、SharedUdpSocket、Pending、STUN/NAT、打洞、Agent；分别属于 P4～P6 及以后 |
 
@@ -42,7 +42,7 @@ libp2p 现仅支持源码接入。下文安装相关的验收结果仅记录 M1 
 
 PeerId 为 32 字节、TransactionId 为 16 字节，使用不同标签防止混用；提供固定长度十六进制解析。SocketId/ChannelId/NetworkId 是不同的 64 位本地 ID 类型。GenerateTransactionId 使用安全随机源，错误直接传播，不降级。
 
-FailureReason 只定义 P2P 诊断原因，不替代 base::Status，也不规定线协议编码。NetworkId 只在一个 NetworkContext 生命周期内比较；跨实例缓存不能仅用数值 ID 判断同一网络。
+FailureReason 只定义 P2P 诊断原因，不替代 base::Status，也不规定线协议编码。NetworkId 只在一个 NetworkMonitor 生命周期内比较；跨实例缓存不能仅用数值 ID 判断同一网络。
 
 ## 3. P2：运行时复用和安全随机源
 
@@ -68,7 +68,7 @@ Start() 创建工作线程，Run(callback) 在当前线程运行。启动后才�
 
 **升级检查。** `FillSecureRandom` 只依赖系统随机源与 base 状态类型，不持有任务句柄。调度拆分对它没有接口影响。
 
-## 4. P3：网络监控与 NetworkContext
+## 4. P3：网络监控与网络代次
 
 ### 4.1 新增 NetworkMonitor 的实际能力
 
@@ -108,15 +108,13 @@ base::Status closed = co_await monitor->async_close();
 
 测试覆盖变化合并、错误恢复、首次失败后重试、回调中销毁、模式互斥、单等待者、取消重等、排队通知取消、停止任务接纳后的关闭、取消后的 finally 清理，以及当前线程/工作线程两种 Executor 模式。根工程的安装消费者实际调用协程 API，协程关闭配置由独立 base 源码构建验证。
 
-### 4.3 NetworkContext
+### 4.3 直接使用监控器的网络代次
 
-NetworkContext 接收监控快照并保存拥有型状态，不拥有 monitor 或 Agent：
+调用方包含 `base/network/network_monitor.h`。在监控回调中检查采样结果，成功时用 `p2p::NetworkId{sample->generation}` 记录网络代次。需要当前快照时调用 `monitor->snapshot()`。
 
-- 首个非零 generation 分配 context 内 NetworkId。
-- 重复同代快照返回未变化。
-- 较新代次推进 ID，供后续 NAT 缓存失效。
-- 过期代次、零代次或同代内容冲突拒绝，不覆盖已有状态。
-- monitor 出错时应用先处理错误，不把失败当作空网络；恢复后的新代次会失效旧缓存。
+- 首次成功采样的代次为 1。后续通知可能合并，只比较代次是否相同。
+- 采样失败期间使用 `p2p::NetworkId{}` 禁用缓存复用。恢复后的新代次会使旧结果失效。
+- 更换监控器时重置关联的 NAT 缓存，避免不同实例的相同代次数值碰巧匹配。
 
 ## 5. P3：真实 IO 与存储契约
 
@@ -181,7 +179,7 @@ ctest --test-dir build/base-no-coro -C Debug --output-on-failure
 
 - [x] P1：根 CMake、公开类型/头文件、安装导出及消费。
 - [x] P2：运行时接入、random、取消和 finally 已在本轮 Windows 构建中验证。
-- [x] P3 实现：UDP/DNS 接入、NetworkMonitor、NetworkContext、真实 IO 示例和测试。
+- [x] P3 实现：UDP/DNS 接入、NetworkMonitor、真实 IO 示例和测试。
 - [ ] P3 跨平台验收：补 Linux/macOS 原生运行及源码接入验证。
 - [ ] 真实网络切换：接口上下线、地址/路由改变、权限受限和长期运行。
 - [ ] M1 整体验收：补齐上述缺口后关闭；不把部分平台通过改写为全平台完成。
@@ -190,7 +188,7 @@ ctest --test-dir build/base-no-coro -C Debug --output-on-failure
 
 base 本地修改和 API 说明见[通用扩展清单](m1_extensions.md)。
 源码入口：[random](../base/random.h)、[NetworkMonitor](../base/network/network_monitor.h)、
-[NetworkContext](../p2p/core/network_context.h)、[M1 网络示例](../examples/m1_network.cc)、
+[M1 网络示例](../examples/m1_network.cc)、
 [真实 IO 契约](../tests/m1_io.cc)。
 
 P4 从已经验证的 base 数据报/关闭契约继续实现 TransportChannel 与共享路由，

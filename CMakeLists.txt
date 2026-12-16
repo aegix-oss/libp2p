@@ -25,7 +25,6 @@ endif()
 set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 add_library(p2p_core STATIC
   p2p/core/ids.cc
-  p2p/core/network_context.cc
   p2p/core/shared_udp_socket.cc
   p2p/core/transport_channel.cc
 )

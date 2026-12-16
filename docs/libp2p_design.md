@@ -175,7 +175,7 @@ connections、protocol、RequestClose 和 BeginHandshake 均为应用自定义�
 | TransportChannel | 面向业务，表示一条已验证路径，校验收发端点 | 业务独占句柄；一个通道关联一个 SharedUdpSocket |
 | SharedUdpSocket | 唯一底层接收、消费者路由、共享生命周期，调用 base 收发 | 独占一个 base::UdpSocket，可被多个候选/事务/通道引用 |
 
-三者是协作关系。Agent 建立路径，SharedUdpSocket 保持实际 Socket，TransportChannel 是业务访问该路径的入口。两个不同 Peer 的通道可以共享一个本地 Socket；同一地址元组的复用须按第 6.3 节配置分类器。
+Agent 建立路径，SharedUdpSocket 保持实际 Socket，TransportChannel 是业务访问该路径的入口。同一 Socket 上的不同地址对可分别创建通道，每个地址对只允许一个已注册的通道。
 
 ### 3.3 谁持有通道与 Socket
 
@@ -198,7 +198,7 @@ connections、protocol、RequestClose 和 BeginHandshake 均为应用自定义�
 
 ![模块划分与每个模块的核心类](figures/v3/02-modules-transport-channel.png)
 
-图和下表包含已实现基础类型与后续 P2P 规划；base 原有能力和本地新增扩展区分记录。M1 已实现公共 ID、NetworkContext、安全随机源和定时采样 NetworkMonitor。核心类是职责落点，不要求为每个职责再建一层接口或单独动态库。
+图和下表包含已实现基础类型与后续 P2P 规划；base 原有能力和本地新增扩展区分记录。M1 已实现公共 ID、安全随机源和定时采样 NetworkMonitor。核心类是职责落点，不要求为每个职责再建一层接口或单独动态库。
 
 | 模块 / 目录 | 核心类或组成 | 对外产物 / 职责 | 直接依赖 |
 |---|---|---|---|
@@ -207,7 +207,7 @@ connections、protocol、RequestClose 和 BeginHandshake 均为应用自定义�
 | p2p_nat / p2p/nat | DetectNatType、ProbeNatBehavior、Analyze、NatCache | NatDetectionResult、StunProbeResult、NatInfo；网络行为检测、样本分析与缓存 | stun、core、base |
 | p2p_stun / p2p/stun | StunClient、StunServer、StunCodec、StunTransaction | StunInfo、StunBindingResult；编解码、事务、Binding/RFC 5780 探测 | core、base |
 | p2p_socket_pool / p2p/socket_pool | SocketPool、UdpSocketPool | PunchCandidate；候选容量、事务关联、补充、回收 | core、base |
-| p2p_core / p2p/core | TransportChannel、SharedUdpSocket、DatagramDispatcher、PendingPackets、NetworkContext | 公共 ID、路由、通道、必要暂存、共享生命周期 | base |
+| p2p_core / p2p/core | TransportChannel、SharedUdpSocket、DatagramDispatcher、PendingPackets | 公共 ID、路由、通道、必要暂存、共享生命周期 | base |
 | p2p_portmap / p2p/portmap（可选） | PortMapper（规划） | 后续主动端口映射候选；具体协议实现待选 | core、base |
 | base / base | Executor、EventLoop、base::coro、Timer、UdpSocket、DnsResolver、BufferPool、状态/地址/时间/日志 | 通用运行时与 IO；本地新增 NetworkMonitor 和安全随机源 | C++20、corral、系统库，可选 fmt |
 
@@ -226,9 +226,7 @@ connections、protocol、RequestClose 和 BeginHandshake 均为应用自定义�
 | TransportChannel | p2p/core/transport_channel.h/.cc | 公开通道，业务不能自行构造未验证路径 |
 | SharedUdpSocket | p2p/core/shared_udp_socket.h/.cc | 内部共享 Socket；不向业务暴露原生对象 |
 | DatagramDispatcher / PendingPackets | p2p/core/datagram_dispatcher.h/.cc、pending_packets.h/.cc | 同步分发和必要暂存 |
-| ChannelOptions、DatagramClassifier | p2p/core/channel_options.h | P2P 通道路由配置；Socket 配置直接使用 base::SocketOptions |
 | PeerId、TransactionId、SocketId、ChannelId、NetworkId | p2p/core/ids.h | P2P 语义的公共值类型 |
-| NetworkContext | p2p/core/network_context.h/.cc | 将通用网络快照关联到 P2P 网络代次 |
 | NatInfo / StunInfo / PunchCandidate | 对应 nat / stun / socket_pool 公共头文件 | 不塞入 base 或无差别汇总到 core |
 | Agent / TraversalTaskManager | p2p/agent/agent.h/.cc、traversal_task_manager.h/.cc | 后者只跟踪 P2P 事务，不重做 base 任务调度 |
 | Config / Callbacks / TraversalResult | p2p/agent 对应公开头文件 | 顶层业务 API |
@@ -327,7 +325,7 @@ DatagramDispatcher 按以下顺序查找**由上层注册**的消费者，每包
 
 只匹配 magic 不足以认定控制包。core 不依赖 STUN/Probe 解析模块。非有效控制包按业务规则处理，接入方应排除其业务协议与保留控制格式的歧义。
 
-首版一个地址元组默认只允许一个通道，重复登记拒绝。同一元组需要多个逻辑通道时，外部提供 DatagramClassifier，以 base::ReceivedDatagram 返回已注册 ChannelId，例如 QUIC CID 映射。分类器只能在已授权的路由组内运行，不得指向其他组；同步、非阻塞、不保留借用引用。共享该组的通道使用同一个分类器对象，冲突配置拒绝。
+同一 SharedUdpSocket 按具体本地端点和远端端点组成的地址对路由。重复注册同一地址对会失败，即使请求了不同的 ChannelId。上层协议在一条 TransportChannel 上复用业务流，例如由 QUIC 端点处理连接 ID 和流。对端地址改变时需要另行发现、验证和接入新路径。
 
 base 允许通配地址绑定，但 P2P 复用依赖实际目的地址：缺少 receive_destination 能力时只使用具体地址绑定。每包必需元数据缺失、负载截断或控制元数据截断导致路径信息不可靠时，丢弃/计数或拒绝对应路由，不能把通配地址当成已观察到的目的地址。
 
@@ -520,9 +518,9 @@ public:
 };
 ```
 
-Callbacks 包括 send_traversal_message、on_nat_changed、on_traversal_succeeded、on_failed、on_state_changed 和 on_incoming。Config 包括 local_peer_id、stun_servers、直连/IPv6/对称探测开关、max_parallel_punches、connect_timeout、直接复用的 base::SocketOptions socket_options，以及第 6.4 节的 Pending 限制字段。ConnectOptions 包括远端 NAT/直连候选及有效期、ChannelOptions。入站授权返回是否接受及本地通道配置。
+Callbacks 包括 send_traversal_message、on_nat_changed、on_traversal_succeeded、on_failed、on_state_changed 和 on_incoming。Config 包括 local_peer_id、stun_servers、直连/IPv6/对称探测开关、max_parallel_punches、connect_timeout、直接复用的 base::SocketOptions socket_options，以及第 6.4 节的 Pending 限制字段。ConnectOptions 包括远端 NAT/直连候选及有效期和可选的本地 ChannelId。入站授权返回是否接受及请求的本地通道 ID。
 
-ChannelOptions 包括 ChannelId 与可选 DatagramClassifier。id=0 由 IO 服务分配非零 ID；使用自定义分类器时应用提供非零 ID。服务内 ID 重复或同组分类器冲突拒绝。查询与状态快照在所属线程完成，外部经 Executor 进入；业务回调不可阻塞。
+TransportChannel::Create 可直接传入 ChannelId。省略或传入零时由 IO 服务分配非零 ID。服务内 ID 重复或同一 Socket 的地址对冲突时拒绝创建。查询与状态快照在所属线程完成，外部经 Executor 进入，业务回调不可阻塞。
 
 ### 9.2 第三方 base 基线
 
@@ -567,12 +565,12 @@ libp2p 的库代码、示例和测试统一通过 `#include "base/coroutine/coro
 
 | 模块 | 当前契约 | P2P 使用位置 |
 |---|---|---|
-| base/network/network_monitor.h/.cc | 接口/地址/路由快照及变化订阅；拥有型快照、通知合并、generation；关闭后等待通知/回调排空 | NetworkContext 关联网络代次；NatCache 失效；Agent/punch 决定重试 |
+| base/network/network_monitor.h/.cc | 接口/地址/路由快照及变化订阅；拥有型快照、通知合并、generation；关闭后等待通知/回调排空 | 调用方使用快照代次检查 NatCache，Agent/punch 决定重试 |
 | base/random.h/.cc | `Status FillSecureRandom(std::span<std::byte>)`，仅完整填充才成功，失败时丢弃全部输出 | 已用于 `GenerateTransactionId`。后续用于 STUN 96-bit ID、P2P Token、挑战及 nonce |
 
 两项均为本地扩展。`FillSecureRandom` 同步调用系统随机源，无需 Executor。系统库由 base 声明，事务 ID、Token 格式及失败后的业务决策归 P2P。平台限制和验证范围见 [M1 记录](m1_implementation.md)。
 
-`GetNetworkSnapshot()` 同步枚举本机接口、地址和可见路由，返回的 `generation` 为 0。`NetworkMonitor::snapshot()` 读取已启动监控器的缓存。只有监控快照可交给 `NetworkContext`，首代为 1，网络变化和采样失败后的恢复都会推进代次。采样失败期间缓存查询返回 `Unavailable`。两次采样之间的短暂变化可能遗漏，路由可读性由 IPv4、IPv6 两个标记分别表示。
+`GetNetworkSnapshot()` 同步枚举本机接口、地址和可见路由，返回的 `generation` 为 0。`NetworkMonitor::snapshot()` 读取已启动监控器的缓存。监控快照通过 `NetworkId{snapshot.generation}` 标识网络，首代为 1，网络变化和采样失败后的恢复都会推进代次。采样失败期间缓存查询返回 `Unavailable`。两次采样之间的短暂变化可能遗漏，路由可读性由 IPv4、IPv6 两个标记分别表示。 仅在同一监控器实例内比较代次。采样失败时使用零值禁用缓存复用，更换监控器时清空缓存。
 
 `NetworkMonitor::Core` 的模式从 `kIdle` 进入 `kCallback` 或 `kCoroutine`，启动失败保留 `kIdle`，关闭后进入 `kClosed`。`Start(callback)` 在所属线程同步交付初始快照。两种模式共用采样 Timer，协程模式另用已创建的通知 Timer 交付结果，保证停止接纳任务后仍能完成关闭。`WaitClosed` 等当前交付退出，允许回调中释放监控器。
 
@@ -590,7 +588,7 @@ libp2p 的库代码、示例和测试统一通过 `#include "base/coroutine/coro
 | tests/、examples/ | P2P 契约、网络集成及业务接入示例 |
 | docs/figures/v3/ | 本版 PNG，脚本 render_design_v3_figures.ps1 可重生成 |
 
-根 CMake 链接 `base::base`，`p2p.h` 汇总已交付的 P2P 头文件。`p2p_core` 已包含 IDs 和 NetworkContext，TransportChannel/SharedUdpSocket 在 P4 实现。网络头文件位于 `base/network/`，即时与延迟任务句柄分别定义在 `base/task.h` 和 `base/delayed_task.h`。
+根 CMake 链接 `base::base`，`p2p.h` 汇总已交付的 P2P 头文件。`p2p_core` 已包含 IDs、TransportChannel 和 SharedUdpSocket。网络头文件位于 `base/network/`，即时与延迟任务句柄分别定义在 `base/task.h` 和 `base/delayed_task.h`。
 
 协程构建通过上游 CMake 在构建目录应用 MSVC 或 Clang 兼容处理，再生成包含协程帧缓存的 `corral-frames` 头文件。固定提交的 corral 源码保持原样。
 
@@ -631,7 +629,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File docs/render_design_v3_figure
 | 所有权 | Agent Stop 后业务继续收发；同 Socket 多通道相互隔离；最后引用触发实际排空，无引用环 |
 | 接收与复制 | 同步路径不复制 payload；Pending/业务异步按需保存；视图不逃逸，不重复复制 |
 | base 发送契约 | 受理拒绝无回调、接受后一次完成；部分成功不整批重发；payload 活到最终完成 |
-| 路由与授权 | STUN/Probe/业务最多交付一次；错误来源/Token/分类器拒绝；通配及元数据限制有效 |
+| 路由与授权 | STUN/Probe/业务最多交付一次，拒绝错误来源、无效 Token 和重复地址对，通配及元数据限制有效 |
 | 背压与公平性 | base ResourceExhausted 透传；Pending 单通道/总量有界；混合负载实测，不假定控制优先 |
 | 路径协议 | 单向可达不能成功；Confirm 丢失可幂等重试；发出后不切换候选；角色冲突处理正确 |
 | NAT 与策略 | Mapping/Filtering、分配步长、样本过期、网络切换、Cone/Sym 组合和预算内失败 |

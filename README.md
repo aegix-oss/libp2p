@@ -47,7 +47,7 @@ Link `P2P::nat` for NAT detection. Include `p2p.h` for public P2P types.
 - Socket configuration directly uses `base::SocketOptions`. Receive callbacks borrow payload until return; only the consumer needing retention copies bytes. Send payload must survive final completion.
 - `base::FillSecureRandom` uses the OS secure source without a PRNG fallback.
 - `base::NetworkMonitor` delivers an initial owned snapshot and polls for changes (default two seconds). It reports route-view availability; transient changes between samples can be missed. It is not a connectivity or NAT detector.
-- `p2p::NetworkContext` tracks one monitor stream and invalidates its context-local NetworkId on a newer generation.
+- Use `p2p::NetworkId{snapshot.generation}` within a single `base::NetworkMonitor` lifetime. Zero disables NAT cache reuse. Reset the cache when replacing the monitor.
 
 See the [M1 example](examples/m1_network.cc), [base APIs](https://github.com/aegix-oss/base/blob/8ecc05b00b697518af5296647bd56b1672217c4e/README.md),
 [extensions](docs/m1_extensions.md), [M1 results](docs/m1_implementation.md),

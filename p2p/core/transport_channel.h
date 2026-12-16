@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "base/coroutine/coroutine.h"
-#include "p2p/core/channel_options.h"
+#include "p2p/core/ids.h"
 #include "p2p/core/shared_udp_socket.h"
 
 namespace p2p {
@@ -37,12 +37,13 @@ class TransportChannel final {
 
   // Register an already validated path and return its sole channel handle.
   // Both endpoints must be concrete and match the socket family. The local
-  // port must match the bound port. Reject duplicate IDs and path conflicts.
+  // port must match the bound port. Each local/remote pair is exclusive on
+  // this socket. Higher layers multiplex their streams over the channel.
   static base::StatusOr<std::unique_ptr<TransportChannel>> Create(
       SharedUdpSocket::Ptr,
       base::SocketAddress local,
       base::SocketAddress remote,
-      ChannelOptions = {});
+      ChannelId requested_id = {});  // Zero requests a service-assigned ID.
 
   // Return the assigned ID, including an ID allocated by Create.
   ChannelId id() const;
@@ -87,14 +88,11 @@ class TransportChannel final {
     // Remove one buffered datagram and refund both receive quotas.
     Early Pop();
 
-    // Detach subscriptions, remove both indexes and discard buffered packets.
+    // Detach the route and discard buffered packets.
     void Close();
 
     // Keep the context alive while awaiting the channel's completion event.
     static base::coro::Task<void> Wait(std::shared_ptr<Context> s);
-
-    // Dispatch a matched packet directly or select a channel by classifier.
-    bool DispatchPacket(const base::ReceivedDatagram& d);
 
     // Deliver synchronously or buffer until the first receive subscription.
     bool Deliver(const base::ReceivedDatagram& d);
@@ -139,12 +137,10 @@ class TransportChannel final {
     base::SocketAddress local;
     // Only remote address accepted on this path.
     base::SocketAddress peer;
-    // Assigned channel ID and optional shared classifier.
-    ChannelOptions opts;
-    // Both handlers are addressed through aliases of the owning Context.
-    SharedUdpSocket::PacketHandlerEntry handler{};
-    // Bypass classification when another channel selects this ID.
-    SharedUdpSocket::PacketHandler deliver_packet;
+    // Reserved across the service until all active operations finish.
+    ChannelId id;
+    // The socket holds a weak alias to this context member.
+    SharedUdpSocket::PacketHandlerCallbacks packet_callbacks{};
     // Application callbacks, empty before StartReceive or after StopReceive.
     std::shared_ptr<Callbacks> callbacks;
     // Append until the first StartReceive, then drain without shifting entries.

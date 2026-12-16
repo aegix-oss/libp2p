@@ -1,7 +1,7 @@
 # libp2p
 
 C++20 NAT 穿透库，使用第三方 [aegix-oss/base](https://github.com/aegix-oss/base)。
-M1 已落地基础库接入、安全随机源、网络监控、P2P ID 和 NetworkContext。
+M1 已落地基础库接入、安全随机源、网络监控和 P2P ID。
 [M2 使用与验收](docs/m2_implementation.md) 包含共享 UDP 通道、STUN 服务、NAT 检测与压测。Agent 和打洞流程属于 P6。
 
 ## 构建与验证
@@ -46,7 +46,7 @@ NAT 检测可直接链接 `P2P::nat`。`p2p.h` 汇总公开类型。
 - Socket 配置直接使用 base::SocketOptions。接收回调内同步借用，跨回调保存时由实际保留方复制；发送方保活 payload 到最终完成。
 - FillSecureRandom 使用系统安全随机源，失败上报，不回退可预测 PRNG。
 - NetworkMonitor 初次交付拥有型快照，随后定时采样变化，默认两秒。快照包含接口、地址、可读取的路由及覆盖标记；采样之间的短暂变化可能被合并或遗漏，不承担连通性/NAT 检测。
-- NetworkContext 关联一个监控流的变化代次，NetworkId 仅在该 context 生命周期内比较；后续 NAT 缓存根据变化失效。
+- 使用 `p2p::NetworkId{snapshot.generation}` 标记当前网络代次。代次只在同一个 `base::NetworkMonitor` 实例内比较。零值禁用 NAT 缓存复用，更换监控器时需重置缓存。
 
 参考：[M1 接入示例](examples/m1_network.cc)、[base 中文接口](https://github.com/aegix-oss/base/blob/8ecc05b00b697518af5296647bd56b1672217c4e/README.zh-CN.md)、
 [通用扩展](docs/m1_extensions.md)、[M1 实现与验收](docs/m1_implementation.md)、

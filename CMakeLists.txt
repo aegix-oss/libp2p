@@ -44,6 +44,7 @@ target_include_directories(p2p_core PUBLIC
 add_library(p2p_stun STATIC
   p2p/stun/codec.cc
   p2p/stun/stun.cc
+  p2p/stun/stun_server.cc
 )
 target_link_libraries(p2p_stun PUBLIC
   P2P::core

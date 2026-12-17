@@ -61,6 +61,7 @@ set(p2p_headers
   p2p/core/shared_udp_socket.h
   p2p/core/transport_channel.h
   p2p/stun/stun.h
+  p2p/stun/stun_server.h
   p2p/nat/nat_detector.h
 )
 set(header_sources)

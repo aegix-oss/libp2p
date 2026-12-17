@@ -17,15 +17,37 @@ struct StunInfo {
   uint16_t port = 3478;
 };
 
-// Fields supported by the Binding request and success response codec.
+enum class MessageType : uint16_t {
+  BindingRequest = 0x0001,
+  BindingSuccess = 0x0101,
+  BindingError = 0x0111,
+};
+
+enum class ErrorCode : uint16_t {
+  BadRequest = 400,
+  UnknownAttribute = 420,
+  ServerError = 500,
+};
+
+struct BindingError {
+  ErrorCode code;
+  std::string reason;
+  std::vector<uint16_t> unknown_attributes;
+};
+
+// Only success responses carry addresses. Errors keep their own details.
 struct Message {
   // Reused on retransmission and echoed by the server to match responses.
   Id id{};
-  // False for a Binding request, true for a successful response.
-  bool response = false;
+  MessageType type = MessageType::BindingRequest;
+  std::optional<BindingError> error;
   // CHANGE-REQUEST mask: 0 keeps the source, 2 changes port, 4 changes IP, and
   // 6 changes both.
   unsigned change = 0;
+  // A zero-valued CHANGE-REQUEST still counts as present on the wire.
+  bool has_change = false;
+  // Also emit the legacy MAPPED-ADDRESS in behavior discovery responses.
+  bool include_mapped = false;
   // Client endpoint seen by the server. XOR-MAPPED-ADDRESS takes precedence
   // over MAPPED-ADDRESS.
   std::optional<Address> mapped;
@@ -34,6 +56,9 @@ struct Message {
   // OTHER-ADDRESS advertises a server endpoint with a different IP and port
   // for behavior discovery.
   std::optional<Address> other;
+  std::string software;
+  // Emit a final CRC-32 fingerprint. Decode verifies it whenever present.
+  bool fingerprint = false;
 };
 
 // Serialize one message in network byte order into an owned buffer.
@@ -52,9 +77,11 @@ struct Reply {
   // True when all attempts expired. An empty message without a timeout
   // indicates another failure, such as invalid input or an IO error.
   bool timeout = false;
+  // A matched error terminates retries without supplying a usable mapping.
+  std::optional<BindingError> error;
 };
 
-// Send to target and accept only matching replies from expected. For an
+// Accept success only from expected and errors from expected or target. For an
 // ordinary request expected equals target. Set it to the requested alternate
 // source for a change request. initial_ms must be 1 to 10000 ms. The three
 // attempts wait 1, 2 and 4 times that interval after each send completes.
@@ -63,21 +90,5 @@ base::coro::Task<Reply> Bind(SharedUdpSocket::Ptr,
                              unsigned change,
                              Address expected,
                              int initial_ms = 300);
-
-// Serve Binding requests through shared UDP subscriptions. Destroy on the
-// socket owner thread to unregister the subscriptions.
-class StunServer {
- public:
-  // Start once with a single concrete endpoint for ordinary Binding, or four
-  // endpoints ordered A:p, A:q, B:p, B:q for behavior discovery. A and B must
-  // be distinct IPs of one family and p and q must differ.
-  base::Status Start(std::vector<SharedUdpSocket::Ptr>);
-
- private:
-  // Keep each response source alive while the service runs.
-  std::vector<SharedUdpSocket::Ptr> sockets_;
-  // One subscription per endpoint. Released before the socket references.
-  std::vector<SharedUdpSocket::Subscription> subscriptions_;
-};
 
 }  // namespace p2p

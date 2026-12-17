@@ -4,6 +4,8 @@
 #include "base/coroutine/coroutine.h"
 #include "p2p/core/transport_channel.h"
 #include "p2p/nat/nat_detector.h"
+#include "p2p/stun/stun_server.h"
+#include "p2p/stun/codec_internal.h"
 
 #define CHECK(x)                                              \
   do {                                                        \
@@ -24,6 +26,21 @@ Address Addr(const char* ip, uint16_t port) {
 }
 
 void Codec() {
+  // Independent IEEE CRC-32 fixture for an empty request with a zero ID.
+  Message fp;
+  fp.fingerprint = true;
+  auto encoded = Encode(fp);
+  CHECK(encoded.size() == 28 && encoded[24] == std::byte{0xb2} &&
+        encoded[25] == std::byte{0xaa} && encoded[26] == std::byte{0xf9} &&
+        encoded[27] == std::byte{0xf6} && Decode(encoded)->fingerprint);
+  encoded.back() ^= std::byte{1};
+  CHECK(!Decode(encoded));
+  encoded.back() ^= std::byte{1};
+  encoded.resize(32);
+  encoded[3] = std::byte{12};
+  CHECK(!Decode(encoded));
+  fp.software = "libp2p-test";
+  CHECK(Decode(Encode(fp))->software == fp.software);
   // RFC 5769 section 2.2 XOR-MAPPED-ADDRESS, without optional attributes.
   unsigned char wire[] = {1,    1,    0,    12,   0x21, 0x12, 0xa4, 0x42,
                           0xb7, 0xe7, 0xa7, 1,    0xbc, 0x34, 0xd6, 0x86,
@@ -44,6 +61,35 @@ void Codec() {
   }
   m->mapped = Addr("2001:db8::1", 65535);
   CHECK(Decode(Encode(*m))->mapped == m->mapped);
+  m->include_mapped = true;
+  auto dual = Encode(*m);
+  CHECK(dual.size() == 68 && dual[21] == std::byte{1} &&
+        dual[45] == std::byte{32} && Decode(dual)->mapped == m->mapped);
+  for (auto code : {ErrorCode::BadRequest, ErrorCode::UnknownAttribute,
+                    ErrorCode::ServerError}) {
+    Message err;
+    err.type = MessageType::BindingError;
+    err.error = BindingError{code, "error", {}};
+    if (code == ErrorCode::UnknownAttribute) {
+      err.error->unknown_attributes = {3};
+    }
+    auto decoded = Decode(Encode(err));
+    CHECK(decoded && decoded->error && decoded->error->code == code &&
+          decoded->error->reason == "error" && !decoded->mapped &&
+          decoded->error->unknown_attributes == err.error->unknown_attributes);
+  }
+  Message request;
+  request.change = 6;
+  auto raw = Encode(request);
+  std::optional<BindingError> issue;
+  raw[21] = std::byte{0x55};
+  CHECK(detail::DecodeRequest(raw, issue) && issue &&
+        issue->code == ErrorCode::UnknownAttribute &&
+        issue->unknown_attributes.front() == 0x55);
+  raw[21] = std::byte{3};
+  raw[27] = std::byte{1};
+  CHECK(detail::DecodeRequest(raw, issue) && issue &&
+        issue->code == ErrorCode::BadRequest);
 }
 
 // A mapping table keyed by destination, plus a filter over contacted peers.
@@ -79,7 +125,7 @@ struct Model {
       co_return Reply{{}, {}, true};
     }
     Message m;
-    m.response = true;
+    m.type = MessageType::BindingSuccess;
     m.other = other;
     m.mapped = Addr("203.0.113.2",
                     40000 + index * step +
@@ -156,7 +202,7 @@ Task NatDetectionModels() {
           c = Addr("192.0.2.3", 3478);
   auto response = [](int port, int local = 5000) {
     Message m;
-    m.response = true;
+    m.type = MessageType::BindingSuccess;
     m.mapped = Addr("203.0.113.1", port);
     return Reply{m, Addr("10.0.0.1", local)};
   };
@@ -307,8 +353,8 @@ Task MultiSocket(base::Executor& e, int loops) {
                                                                    const auto&
                                                                        d) {
       auto msg = Decode(d.payload);
-      CHECK(msg && !msg->response);
-      msg->response = true;
+      CHECK(msg && msg->type == MessageType::BindingRequest);
+      msg->type = MessageType::BindingSuccess;
       msg->mapped = Addr("203.0.113.8", 40000 + i);
       auto bytes = std::make_shared<std::vector<std::byte>>(Encode(*msg));
       base::ConstBuffer view = *bytes;
@@ -437,13 +483,13 @@ Task Reordered(base::Executor& e) {
   std::vector<Message> requests;
   auto subscription = server->RegisterPacketHandler(100, [&](const auto& d) {
     auto request = Decode(d.payload);
-    CHECK(request && !request->response);
+    CHECK(request && request->type == MessageType::BindingRequest);
     requests.push_back(*request);
     if (requests.size() == 2) {
       CHECK(requests[0].id != requests[1].id);
       for (int i : {1, 1, 0}) {
         auto response = requests[i];
-        response.response = true;
+        response.type = MessageType::BindingSuccess;
         response.mapped = d.peer;
         auto bytes = std::make_shared<std::vector<std::byte>>(Encode(response));
         base::ConstBuffer view = *bytes;
@@ -485,7 +531,7 @@ Task Transactions(base::Executor& e, int count) {
     }
     auto m = Decode(request.payload);
     CHECK(m);
-    m->response = true;
+    m->type = MessageType::BindingSuccess;
     m->id[0] ^= std::byte{1};
     m->mapped = target;
     auto bytes = std::make_shared<std::vector<std::byte>>(Encode(*m));
@@ -503,6 +549,13 @@ Task Transactions(base::Executor& e, int count) {
           n.mapping == MappingBehavior::Unknown && attempts == 2);
     CHECK(observed == 2);
     observer.reset();
+    CHECK(!service.Start({server}).ok());
+    auto unsupported = co_await Bind(client, target, 6, client->local(), 30);
+    CHECK(!unsupported.message && !unsupported.timeout && unsupported.error &&
+          unsupported.error->code == ErrorCode::UnknownAttribute &&
+          unsupported.error->unknown_attributes == std::vector<uint16_t>{3});
+    service.Stop();
+    CHECK(service.Start({server}).ok());
     std::vector<Address> targets{target};
     NatDetectionResult result =
         co_await DetectNatType(client, targets, {1}, 10);
@@ -559,8 +612,92 @@ Task Transactions(base::Executor& e, int count) {
   co_await *dc;
 }
 
-// Exercise the real four-source server on Linux's 127/8 loopback route.
-#ifdef __linux__
+Task ServerOptions(base::Executor& e) {
+  auto budget = std::make_shared<PendingBudget>();
+  auto server = Open(e, budget), client = Open(e, budget);
+  auto ds = server->closed_event(), dc = client->closed_event();
+  auto target = server->local();
+  StunServer service;
+  StunServerOptions options;
+  options.enable_fingerprint = true;
+  options.software = "libp2p-test";
+  CHECK(!service.Start({{server, Addr("0.0.0.0", 1)}}, options).ok());
+  CHECK(service.Start({{server, {}}}, options).ok());
+  auto r = co_await Bind(client, target, 0, target, 50);
+  CHECK(r.message && r.message->fingerprint && r.message->include_mapped &&
+        r.message->origin == target && !r.message->other &&
+        r.message->software == options.software);
+  auto bad = co_await Bind(client, target, 1, target, 50);
+  CHECK(!bad.timeout && bad.error && bad.error->code == ErrorCode::BadRequest);
+  CHECK(service.stats().malformed_packets == 1);
+  service.Stop();
+
+  // Inspect the wire directly since the advertised address intentionally
+  // differs from the loopback source accepted by Bind.
+  auto external = Addr("192.0.2.8", 4488);
+  CHECK(service.Start({{server, external}}, options).ok());
+  auto receive = client->RegisterPacketHandler(100, [&](const auto& d) {
+    auto m = Decode(d.payload);
+    CHECK(m && m->origin == external && m->mapped == client->local());
+    return false;
+  });
+  auto wrong = co_await Bind(client, target, 0, target, 3);
+  CHECK(wrong.timeout && service.stats().binding_requests == 3);
+  receive.reset();
+  service.Stop();
+
+  for (bool per_ip : {true, false}) {
+    options.max_requests_per_ip = per_ip ? 1 : 0;
+    options.max_requests_per_second = per_ip ? 0 : 1;
+    CHECK(service.Start({{server, {}}}, options).ok());
+    auto first = co_await Bind(client, target, 0, target, 50);
+    CHECK(first.message);
+    auto limited = co_await Bind(client, target, 0, target, 3);
+    CHECK(limited.timeout && service.stats().rate_limited == 3 &&
+          service.stats().sent_responses == 1);
+    service.Stop();
+  }
+  options = {};
+  options.max_request_bytes = 20;
+  CHECK(service.Start({{server, {}}}, options).ok());
+  auto large = co_await Bind(client, target, 2, target, 3);
+  CHECK(large.timeout && service.stats().oversized_packets == 3);
+  service.Stop();
+
+  base::SocketOptions tiny;
+  tiny.max_pending_send_bytes = 1;
+  auto blocked = IO::Open(e, Addr("127.0.0.1", 0), tiny, budget);
+  CHECK(blocked.ok() && service.Start({*blocked}).ok());
+  auto db = (*blocked)->closed_event();
+  auto unavailable = (*blocked)->local();
+  auto failed = co_await Bind(client, unavailable, 0, unavailable, 3);
+  CHECK(failed.timeout && service.stats().send_failures == 3);
+  service.Stop();
+  blocked->reset();
+  server.reset();
+  client.reset();
+  co_await *db;
+  co_await *ds;
+  co_await *dc;
+
+  base::SocketOptions v6;
+  v6.address_family = AF_INET6;
+  auto a = IO::Open(e, Addr("::1", 0), v6, budget);
+  auto b = IO::Open(e, Addr("::1", 0), v6, budget);
+  CHECK(a.ok() && b.ok() && service.Start({*a}).ok());
+  auto da = (*a)->closed_event(), db6 = (*b)->closed_event();
+  auto v6reply = co_await Bind(*b, (*a)->local(), 0, (*a)->local(), 50);
+  CHECK(v6reply.message && v6reply.message->mapped == (*b)->local() &&
+        v6reply.message->origin == (*a)->local());
+  service.Stop();
+  a->reset();
+  b->reset();
+  co_await *da;
+  co_await *db6;
+}
+
+// Exercise every entry point and both source-selection bits on loopback.
+#if defined(__linux__) || defined(_WIN32)
 Task Rectangle(base::Executor& e) {
   auto budget = std::make_shared<PendingBudget>();
   std::vector<std::shared_ptr<coro::Event>> closed_events;
@@ -579,11 +716,41 @@ Task Rectangle(base::Executor& e) {
     CHECK(service.Start(sockets).ok());
     auto client = Open(e, budget);
     closed_events.push_back(client->closed_event());
+    for (unsigned i = 0; i < 4; ++i) {
+      for (unsigned change : {0u, 2u, 4u, 6u}) {
+        auto source = sockets[i ^ (change >> 1)]->local();
+        auto r = co_await Bind(client, sockets[i]->local(), change, source, 50);
+        CHECK(r.message && r.message->origin == source &&
+              r.message->other == sockets[i ^ 3]->local() &&
+              r.message->mapped == client->local());
+      }
+    }
+    auto stats = service.stats();
+    CHECK(stats.binding_requests == 4 && stats.change_ip_requests == 4 &&
+          stats.change_port_requests == 4 && stats.change_both_requests == 4);
     auto n = co_await DetectNatType(client, sockets.front()->local(), {1}, 20);
     CHECK(n.nat_type() == NatType::OpenInternet);
     CHECK(n.mapped == client->local() &&
           n.mapping == MappingBehavior::EndpointIndependent &&
           n.filtering == FilteringBehavior::EndpointIndependent);
+    service.Stop();
+    std::vector<StunServerSocketConfig> configs;
+    for (const auto& s : sockets) {
+      configs.push_back({s, {}});
+    }
+    // A four-address success needs 68 bytes. The smaller 500 response can
+    // still reach the client via the original socket.
+    StunServerOptions limited;
+    limited.max_response_bytes = 60;
+    CHECK(service.Start(configs, limited).ok());
+    auto rejected = co_await Bind(client, sockets[0]->local(), 6,
+                                  sockets[3]->local(), 50);
+    CHECK(!rejected.timeout && rejected.error &&
+          rejected.error->code == ErrorCode::ServerError);
+    CHECK(service.stats().oversized_packets == 1);
+    service.Stop();
+    configs[3].advertised = Addr("192.0.2.7", 3479);
+    CHECK(!service.Start(configs, {}).ok());
   }
   for (auto& d : closed_events) {
     co_await *d;
@@ -592,7 +759,8 @@ Task Rectangle(base::Executor& e) {
 #endif
 
 Task Run(base::Executor& e, int count) {
-#ifdef __linux__
+  co_await ServerOptions(e);
+#if defined(__linux__) || defined(_WIN32)
   co_await Rectangle(e);
 #endif
   co_await Models();

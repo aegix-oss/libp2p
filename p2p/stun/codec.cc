@@ -1,13 +1,20 @@
-#include "p2p/stun/stun.h"
+#include "p2p/stun/codec_internal.h"
+
+#include <algorithm>
 
 #include <cstdint>
 
 namespace p2p {
 
+constexpr uint16_t kChangeRequest = 0x0003;
+constexpr uint16_t kErrorCode = 0x0009;
+constexpr uint16_t kUnknownAttributes = 0x000A;
 constexpr uint16_t kMappedAddress = 0x0001;
 constexpr uint16_t kXorMappedAddress = 0x0020;
 constexpr uint16_t kResponseOrigin = 0x802B;
 constexpr uint16_t kOtherAddress = 0x802C;
+constexpr uint16_t kSoftware = 0x8022;
+constexpr uint16_t kFingerprint = 0x8028;
 
 // STUN Binding wire layout in the UDP payload (network byte order).
 // The header uses 32-bit rows. Message offsets are in bytes.
@@ -58,7 +65,7 @@ constexpr uint16_t kOtherAddress = 0x802C;
 //           +---------------------------------------------------------------+
 //
 // Only XOR-MAPPED-ADDRESS (0x0020) masks the port and IP. MAPPED-ADDRESS
-// (0x0001, decode only), RESPONSE-ORIGIN (0x802B) and OTHER-ADDRESS (0x802C)
+// (0x0001), RESPONSE-ORIGIN (0x802B) and OTHER-ADDRESS (0x802C)
 // carry plain addresses. A request with just CHANGE-REQUEST occupies 28 bytes.
 // An IPv4 response with just XOR-MAPPED-ADDRESS occupies 32 bytes.
 using Bytes = std::vector<std::byte>;
@@ -92,22 +99,73 @@ static void WriteAddressAttribute(Bytes& b, unsigned type, Address a) {
   }
 }
 
+static void Pad(Bytes& b) {
+  while (b.size() % 4) {
+    b.push_back(std::byte{});
+  }
+}
+
+static void WriteError(Bytes& b, const BindingError& error) {
+  const auto code = static_cast<unsigned>(error.code);
+  Put(b, kErrorCode);
+  Put(b, 4 + error.reason.size());
+  Put(b, 0);
+  Put(b, (code / 100) * 256 + code % 100);
+  for (unsigned char c : error.reason) {
+    b.push_back(std::byte{c});
+  }
+  Pad(b);
+  if (error.code == ErrorCode::UnknownAttribute) {
+    Put(b, kUnknownAttributes);
+    Put(b, 2 * error.unknown_attributes.size());
+    for (auto t : error.unknown_attributes) {
+      Put(b, t);
+    }
+    Pad(b);
+  }
+}
+
+// IEEE CRC-32 over the message preceding FINGERPRINT, with the final length
+// already in the header. This checksum does not authenticate the peer.
+static uint32_t Fingerprint(base::ConstBuffer bytes) {
+  uint32_t crc = 0xffffffffu;
+  for (auto b : bytes) {
+    crc ^= std::to_integer<uint8_t>(b);
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+    }
+  }
+  return ~crc ^ 0x5354554eu;
+}
+
 // Write the fixed header first so address encoding can reuse its mask bytes.
 // Backfill the body length once all optional attributes have been appended.
 Bytes Encode(const Message& m) {
   Bytes b;
-  Put(b, m.response ? 0x101 : 1);
+  Put(b, static_cast<uint16_t>(m.type));
   Put(b, 0);
   Put(b, 0x2112);
   Put(b, 0xa442);
   b.insert(b.end(), m.id.begin(), m.id.end());
-  if (m.change) {
-    Put(b, 3);
+  if (m.type == MessageType::BindingError) {
+    if (!m.error || m.error->reason.size() > 508 ||
+        m.error->unknown_attributes.size() > 32760 ||
+        (m.error->code == ErrorCode::UnknownAttribute &&
+         m.error->unknown_attributes.empty())) {
+      return {};
+    }
+    WriteError(b, *m.error);
+  }
+  if (m.change || m.has_change) {
+    Put(b, kChangeRequest);
     Put(b, 4);
     Put(b, 0);
     Put(b, m.change);
   }
   if (m.mapped) {
+    if (m.include_mapped) {
+      WriteAddressAttribute(b, kMappedAddress, *m.mapped);
+    }
     WriteAddressAttribute(b, kXorMappedAddress, *m.mapped);
   }
   if (m.origin) {
@@ -116,25 +174,53 @@ Bytes Encode(const Message& m) {
   if (m.other) {
     WriteAddressAttribute(b, kOtherAddress, *m.other);
   }
-  // The length excludes the fixed header. The supported attributes fit in
-  // the low byte, so the high byte written above stays zero.
-  b[3] = std::byte(b.size() - 20);
+  if (!m.software.empty()) {
+    if (m.software.size() > 508) {
+      return {};
+    }
+    Put(b, kSoftware);
+    Put(b, m.software.size());
+    for (unsigned char c : m.software) {
+      b.push_back(std::byte{c});
+    }
+    Pad(b);
+  }
+  const auto length = b.size() - 20 + (m.fingerprint ? 8 : 0);
+  if (length > 0xffff) {
+    return {};
+  }
+  b[2] = std::byte(length >> 8);
+  b[3] = std::byte(length & 255);
+  if (m.fingerprint) {
+    auto crc = Fingerprint(b);
+    Put(b, kFingerprint);
+    Put(b, 4);
+    Put(b, crc >> 16);
+    Put(b, crc & 0xffff);
+  }
   return b;
 }
 
 // Validate the complete datagram before walking its attributes. Reject a
 // truncated header, inconsistent length, wrong cookie or unsupported type.
-std::optional<Message> Decode(base::ConstBuffer b) {
+static std::optional<Message> Parse(base::ConstBuffer b,
+                                    std::optional<BindingError>* issue) {
   if (b.size() < 20 || b.size() % 4 || Get(b, 2) + 20 != b.size() ||
-      Get(b, 4) != 0x2112 || Get(b, 6) != 0xa442 ||
-      (Get(b, 0) != 1 && Get(b, 0) != 257)) {
+      Get(b, 4) != 0x2112 || Get(b, 6) != 0xa442) {
     return {};
   }
   Message m;
-  m.response = Get(b, 0) == 257;
+  m.type = static_cast<MessageType>(Get(b, 0));
+  const bool request = m.type == MessageType::BindingRequest;
+  const bool success = m.type == MessageType::BindingSuccess;
+  const bool error = m.type == MessageType::BindingError;
+  if ((!request && !success && !error) || (issue && !request)) {
+    return {};
+  }
   std::copy_n(b.begin() + 8, 12, m.id.begin());
   std::optional<Address> plain;
-  bool changed = false;
+  std::vector<uint16_t> unknown;
+  bool bad_request = false;
   for (size_t pos = 20; pos < b.size();) {
     auto t = Get(b, pos), n = Get(b, pos + 2);
     size_t p = pos + 4;
@@ -145,16 +231,48 @@ std::optional<Message> Decode(base::ConstBuffer b) {
       return {};
     }
     // CHANGE-REQUEST is allowed once per request. Only bits 2 and 1 may be set.
-    if (t == 3) {
-      if (changed || m.response || n != 4 || Get(b, p) ||
+    if (t == kChangeRequest) {
+      if (!request || m.has_change || n != 4 || Get(b, p) ||
           (Get(b, p + 2) & ~6u)) {
+        bad_request = true;
+        continue;
+      }
+      m.has_change = true;
+      m.change = Get(b, p + 2);
+    } else if (t == kFingerprint) {
+      if (n != 4 || pos != b.size() ||
+          Fingerprint(b.first(p - 4)) != ((Get(b, p) << 16) | Get(b, p + 2))) {
         return {};
       }
-      changed = true;
-      m.change = Get(b, p + 2);
+      m.fingerprint = true;
+    } else if (t == kSoftware) {
+      if (n > 508) {
+        return {};
+      }
+      m.software.assign(reinterpret_cast<const char*>(b.data() + p), n);
+    } else if (t == kErrorCode) {
+      if (!error || m.error || n < 4 || n > 512) {
+        return {};
+      }
+      unsigned cls = std::to_integer<unsigned>(b[p + 2]) & 7;
+      unsigned number = std::to_integer<unsigned>(b[p + 3]);
+      if (cls < 3 || cls > 6 || number > 99) {
+        return {};
+      }
+      m.error = BindingError{
+          static_cast<ErrorCode>(cls * 100 + number),
+          std::string(reinterpret_cast<const char*>(b.data() + p + 4), n - 4),
+          {}};
+    } else if (t == kUnknownAttributes) {
+      if (!error || !unknown.empty() || !n || n % 2) {
+        return {};
+      }
+      for (size_t j = 0; j < n; j += 2) {
+        unknown.push_back(static_cast<uint16_t>(Get(b, p + j)));
+      }
     } else if (t == kMappedAddress || t == kXorMappedAddress ||
                t == kResponseOrigin || t == kOtherAddress) {
-      if (!m.response || (n != 8 && n != 20) || Get(b, p) != (n == 8 ? 1 : 2)) {
+      if (!success || (n != 8 && n != 20) || Get(b, p) != (n == 8 ? 1 : 2)) {
         return {};
       }
       // Reverse the mask applied by WriteAddressAttribute. IPv6 uses
@@ -185,18 +303,49 @@ std::optional<Message> Decode(base::ConstBuffer b) {
         return {};
       }
       out = Address(host, static_cast<uint16_t>(port));
-    } else if (t < 0x8000 && t != 6 && t != 8 && t != 0x24 && t != 0x25 &&
-               t != 0x26) {
-      return {};
+    } else if (t < 0x8000) {
+      if (issue) {
+        unknown.push_back(static_cast<uint16_t>(t));
+      } else if (t != 6 && t != 8 && t != 0x24 && t != 0x25 && t != 0x26) {
+        return {};
+      }
     }
   }
+  if (bad_request) {
+    if (!issue) {
+      return {};
+    }
+    *issue = BindingError{ErrorCode::BadRequest, "Bad Request", {}};
+  } else if (issue && !unknown.empty()) {
+    *issue = BindingError{ErrorCode::UnknownAttribute, "Unknown Attribute",
+                          std::move(unknown)};
+  }
+  if (error) {
+    if (!m.error ||
+        (m.error->code == ErrorCode::UnknownAttribute) != !unknown.empty()) {
+      return {};
+    }
+    m.error->unknown_attributes = std::move(unknown);
+  }
   // Prefer XOR-MAPPED-ADDRESS regardless of the order of the two attributes.
+  m.include_mapped = plain.has_value();
   if (!m.mapped) {
     m.mapped = plain;
   }
-  if (m.response && !m.mapped) {
+  if (success && !m.mapped) {
     return {};
   }
   return m;
+}
+
+std::optional<Message> Decode(base::ConstBuffer b) {
+  return Parse(b, nullptr);
+}
+
+std::optional<Message> detail::DecodeRequest(
+    base::ConstBuffer b,
+    std::optional<BindingError>& issue) {
+  issue.reset();
+  return Parse(b, &issue);
 }
 }  // namespace p2p

@@ -12,7 +12,7 @@ endif()
 # Upstream exposes its parent as the include root for <base/...> headers.
 FetchContent_Declare(base
   GIT_REPOSITORY https://github.com/aegix-oss/base.git
-  GIT_TAG 86b1859baccd4491eab6066278bfdc8ec75dd584
+  GIT_TAG cc62d53160c9054bf2d10074717e14a2291625e2
   SOURCE_DIR "${FETCHCONTENT_BASE_DIR}/base"
 )
 FetchContent_MakeAvailable(base)

@@ -527,6 +527,11 @@ Task Transactions(base::Executor& e, int count) {
     CHECK(!cache.Lookup(client, {1}, n.detected_at + ttl, ttl));
     auto wrong = co_await Bind(client, target, 0, client->local(), 1);
     CHECK(wrong.timeout);
+    // An IPv4 socket cannot send to an IPv6 destination. A send failure
+    // must not be mistaken for silence from an alternate response source.
+    auto ipv6 = Addr("::1", target.port());
+    auto rejected = co_await Bind(client, ipv6, 0, ipv6, 1);
+    CHECK(!rejected.message && !rejected.timeout);
     auto start = base::Clock::Get()->Now();
     int failed = 0;
     attempts = 0;

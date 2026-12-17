@@ -12,33 +12,11 @@ namespace coro = base::coro;
 struct Result {
   // Store the decoded response and the local address that received it.
   Reply reply;
-  // Wake Bind on a matching reply or an asynchronous I/O failure.
+  // Wake Bind on a matching reply or a receive failure.
   coro::Event ready;
   // Distinguish an I/O failure from a timer expiring without a reply.
   bool failed = false;
 };
-
-// Submit one encoded request or response. The return status covers queue
-// admission only. A client transaction also needs asynchronous send errors.
-static base::Status Send(SharedUdpSocket& io,
-                         Address to,
-                         const std::shared_ptr<std::vector<std::byte>>& bytes,
-                         std::weak_ptr<Result> pending = {}) {
-  base::ConstBuffer buffer = *bytes;
-  base::Datagram d{{&buffer, 1}, to};
-  // The send queue borrows payload bytes. Keep them alive through completion
-  // even if the caller has already timed out or cancelled the transaction.
-  return io.SendBatch({&d, 1}, [bytes, pending](base::SendBatchResult r) {
-    // A successful send still needs a reply. Only an error wakes the waiter
-    // here. Server replies and expired transactions have no pending waiter.
-    if (!r.status.ok()) {
-      if (auto p = pending.lock()) {
-        p->failed = true;
-        p->ready.trigger();
-      }
-    }
-  });
-}
 
 // Send to target but match replies from expected. A CHANGE-REQUEST can
 // select a different reply IP, port, or both during NAT filtering tests.
@@ -55,8 +33,10 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
       !base::FillSecureRandom(req.id).ok()) {
     co_return Reply{};
   }
-  // Encode once. Every attempt sends exactly the same bytes.
-  auto bytes = std::make_shared<std::vector<std::byte>>(Encode(req));
+  // The coroutine frame owns the request through all sends and retries.
+  auto bytes = Encode(req);
+  base::ConstBuffer buffer = bytes;
+  base::Datagram packet{{&buffer, 1}, target};
   auto result = std::make_shared<Result>();
   // Concurrent probes share this socket. Let other subscribers inspect
   // replies that do not match both our expected source and transaction ID.
@@ -94,10 +74,15 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
   // Reuse the encoded request and ID across retries so a delayed response
   // to an earlier attempt can still complete this transaction.
   for (int i = 0; i < 3; i++) {
-    if (!Send(*io, target, bytes, result).ok()) {
+    auto sent = co_await io->async_send(packet);
+    if (!sent.status.ok()) {
       co_return Reply{};
     }
-    // Wait for a reply or failure for up to ms, 2*ms, then 4*ms.
+    // A reply or receive error can arrive before send completion.
+    if (result->failed || result->reply.message) {
+      co_return result->reply;
+    }
+    // Start the response timer only after the send completes.
     // An expired timer alone advances the loop to the next attempt.
     co_await coro::anyOf(
         result->ready.get(),
@@ -109,6 +94,17 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
   // Only exhaustion of all three waits counts as a timeout. Filter uses
   // this distinction when deciding whether to test a less restrictive change.
   co_return Reply{{}, {}, true};
+}
+
+// The server handles requests synchronously. Retain the response bytes in
+// the completion callback until the send queue releases the borrowed payload.
+static base::Status SendResponse(SharedUdpSocket& io,
+                                 Address to,
+                                 const Message& response) {
+  auto bytes = std::make_shared<std::vector<std::byte>>(Encode(response));
+  base::ConstBuffer buffer = *bytes;
+  base::Datagram packet{{&buffer, 1}, to};
+  return io.SendBatch({&packet, 1}, [bytes](base::SendBatchResult) {});
 }
 
 // One socket serves ordinary Binding requests. Four sockets also support
@@ -180,8 +176,7 @@ base::Status StunServer::Start(std::vector<SharedUdpSocket::Ptr> sockets) {
           }
           // The server does not retry responses. A client retry
           // arrives as another independent Binding request.
-          (void)Send(*out, d.peer,
-                     std::make_shared<std::vector<std::byte>>(Encode(reply)));
+          (void)SendResponse(*out, d.peer, reply);
           return true;
         }));
   }

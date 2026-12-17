@@ -80,6 +80,17 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
     return socket_->SendBatch(d, std::move(cb));
   }
 
+  // All coroutine operations borrow this socket. Keep it alive from operation
+  // creation until completion or cancellation has drained. Sends also borrow
+  // descriptors through submission and immutable payloads through completion.
+  auto async_send(const base::Datagram& packet) {
+    return socket_->async_send(packet);
+  }
+
+  auto async_send_batch(std::span<const base::Datagram> packets) {
+    return socket_->async_send_batch(packets);
+  }
+
   // Save this event before dropping the last owner. Await it after releasing
   // all socket references and before stopping the executor.
   std::shared_ptr<base::coro::Event> closed_event() const {
@@ -87,7 +98,8 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
   }
 
  private:
-  // Channels use the private route API and account for pending packets.
+  // Channels use private routes and pending quotas. All socket I/O must
+  // go through the public send and receive APIs.
   friend class TransportChannel;
   friend struct SharedUdpSocketTestPeer;
 

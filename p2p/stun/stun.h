@@ -57,7 +57,7 @@ struct Reply {
 // Send to target and accept only matching replies from expected. For an
 // ordinary request expected equals target. Set it to the requested alternate
 // source for a change request. initial_ms must be 1 to 10000 ms. The three
-// attempts wait 1, 2 and 4 times that interval.
+// attempts wait 1, 2 and 4 times that interval after each send completes.
 base::coro::Task<Reply> Bind(SharedUdpSocket::Ptr,
                              Address target,
                              unsigned change,

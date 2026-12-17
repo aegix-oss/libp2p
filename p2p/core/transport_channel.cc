@@ -61,7 +61,9 @@ base::StatusOr<std::unique_ptr<TransportChannel>> TransportChannel::Create(
   // Cache the bind decision once instead of comparing addresses on every send.
   s->requires_source = io->local() != local;
   // Locking the socket's weak alias pins this context during delivery.
-  s->packet_callbacks.handler = [p = s.get()](auto& d) { return p->Deliver(d); };
+  s->packet_callbacks.handler = [p = s.get()](auto& d) {
+    return p->Deliver(d);
+  };
   s->packet_callbacks.error_handler = [p = s.get()](auto err) {
     // An earlier error callback may have already closed this channel.
     if (auto c = p->callbacks) {
@@ -321,7 +323,7 @@ coro::Task<base::SendBatchResult> TransportChannel::Context::Send(
   }
   // Keep the operation active across suspension until the send unwinds.
   Guard g(*s);
-  auto result = co_await s->io->socket_->async_send_batch(packets);
+  auto result = co_await s->io->async_send_batch(packets);
   if (!result.status.ok()) {
     BASE_LOG_EVERY_N_SEC(Error, 5,
                          "TransportChannel async send failed: id={}, error={}",

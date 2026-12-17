@@ -475,6 +475,39 @@ void BenchmarkChannel(IO::Ptr io) {
   std::cout << "early ns_per_packet=" << us * 1000.0 / delivered << '\n';
 }
 
+base::coro::Task<void> CheckAsyncSend(const IO::Ptr& io) {
+  base::coro::Event first, second;
+  std::array bytes{std::byte{3}};
+  int received = 0;
+  auto subscription = io->RegisterPacketHandler(10, [&](const auto& d) {
+    Check(d.peer == io->local() && d.info.local_address == io->local());
+    if (++received == 1) {
+      Check(d.payload.size() == 1 && d.payload.front() == bytes.front());
+      first.trigger();
+    } else {
+      Check(received == 2 && d.payload.empty());
+      second.trigger();
+    }
+    return true;
+  });
+  base::ConstBuffer view = bytes;
+  base::Datagram packet{{&view, 1}, io->local()};
+  const auto owners = io.use_count();
+  auto send = io->async_send(packet);
+  Check(io.use_count() == owners);
+  auto sent = co_await std::move(send);
+  Check(sent.status.ok() && sent.bytes == 1);
+  co_await first;
+
+  packet.buffers = {};
+  const auto before_batch = io.use_count();
+  auto send_batch = io->async_send_batch({&packet, 1});
+  Check(io.use_count() == before_batch);
+  auto batch = co_await std::move(send_batch);
+  Check(batch.status.ok() && batch.packets.size() == 1);
+  co_await second;
+}
+
 base::coro::Task<void> Run(base::Executor& e, bool benchmark) {
   base::IpAddress ip;
   Check(ip.FromString("127.0.0.1"));
@@ -505,6 +538,7 @@ base::coro::Task<void> Run(base::Executor& e, bool benchmark) {
     Check(Peer::Empty(*io));
     CheckRoutes(io);
     CheckChannelLifetime(io);
+    co_await CheckAsyncSend(io);
   }
   Check(Peer::Empty(*io));
   auto closed = io->closed_event();

@@ -151,6 +151,40 @@ SharedUdpSocket::Subscription SharedUdpSocket::RegisterPacketHandler(
   return callbacks;
 }
 
+// Hash the ordered local and peer addresses without formatting strings.
+// The map still checks full address equality when hashes collide.
+size_t SharedUdpSocket::AddressPairHash::operator()(
+    const AddressPair& addresses) const noexcept {
+  size_t hash = 0;
+  auto mix = [&](uint32_t word) {
+    hash ^= word + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+  };
+  auto add = [&](const base::SocketAddress& address) {
+    const auto& ip = address.host();
+    mix(ip.family());
+    if (ip.IsInitialized()) {
+      const int length = ip.IsIPv4() ? 4 : 16;
+      for (int i = 0; i < length; i += 4) {
+        uint32_t word;
+        // The IP bytes need not be aligned for a 32-bit load.
+        std::memcpy(&word, ip.data() + i, sizeof(word));
+        mix(word);
+      }
+    }
+    // Include the scope to distinguish identical link-local IPs on different
+    // interfaces.
+    mix(address.scope_id());
+    mix(address.port());
+  };
+  add(addresses.local);
+  add(addresses.peer);
+  // Fold high address bits into the bucket index even for fixed peer ports.
+  hash ^= hash >> 16;
+  hash *= 0x85ebca6bu;
+  hash ^= hash >> 13;
+  return hash;
+}
+
 // Dispatch each datagram independently. A handler that claims one packet
 // does not prevent later packets in the batch from reaching other handlers.
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
@@ -213,35 +247,6 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   }
 }
 
-base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
-    const AddressPair& addresses,
-    ChannelId id,
-    const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
-  if (channels_by_pair_.contains(addresses)) {
-    LOGE("TransportChannel address pair conflict: id={}, local={}, peer={}",
-         id.value, addresses.local.ToString(), addresses.peer.ToString());
-    return base::InvalidArgumentError("address pair conflict");
-  }
-  // Check conflicts before reserving an ID across all sockets of the service.
-  auto& b = *budget_;
-  if (!id) {
-    while (!b.next || !b.ids.insert(b.next).second) {
-      ++b.next;
-    }
-    id.value = b.next++;
-  } else if (!b.ids.insert(id.value).second) {
-    LOGE("TransportChannel duplicate id={}", id.value);
-    return base::InvalidArgumentError("duplicate id");
-  }
-  channels_by_pair_.emplace(
-      addresses, PacketHandlerRegistration{0, next_order_++, callbacks});
-  return id;
-}
-
-void SharedUdpSocket::UnregisterChannel(const AddressPair& addresses) {
-  channels_by_pair_.erase(addresses);
-}
-
 // Match both ends of the path. The exclusive order limit preserves the
 // position of the channel among handlers eligible for this datagram.
 bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
@@ -296,38 +301,33 @@ void SharedUdpSocket::DispatchError(base::Status err) {
   }
 }
 
-// Hash the ordered local and peer addresses without formatting strings.
-// The map still checks full address equality when hashes collide.
-size_t SharedUdpSocket::AddressPairHash::operator()(
-    const AddressPair& addresses) const noexcept {
-  size_t hash = 0;
-  auto mix = [&](uint32_t word) {
-    hash ^= word + 0x9e3779b9u + (hash << 6) + (hash >> 2);
-  };
-  auto add = [&](const base::SocketAddress& address) {
-    const auto& ip = address.host();
-    mix(ip.family());
-    if (ip.IsInitialized()) {
-      const int length = ip.IsIPv4() ? 4 : 16;
-      for (int i = 0; i < length; i += 4) {
-        uint32_t word;
-        // The IP bytes need not be aligned for a 32-bit load.
-        std::memcpy(&word, ip.data() + i, sizeof(word));
-        mix(word);
-      }
+base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
+    const AddressPair& addresses,
+    ChannelId id,
+    const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
+  if (channels_by_pair_.contains(addresses)) {
+    LOGE("TransportChannel address pair conflict: id={}, local={}, peer={}",
+         id.value, addresses.local.ToString(), addresses.peer.ToString());
+    return base::InvalidArgumentError("address pair conflict");
+  }
+  // Check conflicts before reserving an ID across all sockets of the service.
+  auto& b = *budget_;
+  if (!id) {
+    while (!b.next || !b.ids.insert(b.next).second) {
+      ++b.next;
     }
-    // Include the scope to distinguish identical link-local IPs on different
-    // interfaces.
-    mix(address.scope_id());
-    mix(address.port());
-  };
-  add(addresses.local);
-  add(addresses.peer);
-  // Fold high address bits into the bucket index even for fixed peer ports.
-  hash ^= hash >> 16;
-  hash *= 0x85ebca6bu;
-  hash ^= hash >> 13;
-  return hash;
+    id.value = b.next++;
+  } else if (!b.ids.insert(id.value).second) {
+    LOGE("TransportChannel duplicate id={}", id.value);
+    return base::InvalidArgumentError("duplicate id");
+  }
+  channels_by_pair_.emplace(
+      addresses, PacketHandlerRegistration{0, next_order_++, callbacks});
+  return id;
+}
+
+void SharedUdpSocket::UnregisterChannel(const AddressPair& addresses) {
+  channels_by_pair_.erase(addresses);
 }
 
 }  // namespace p2p

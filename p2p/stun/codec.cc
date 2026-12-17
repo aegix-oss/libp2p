@@ -1,5 +1,13 @@
 #include "p2p/stun/stun.h"
+
+#include <cstdint>
+
 namespace p2p {
+
+constexpr uint16_t kMappedAddress = 0x0001;
+constexpr uint16_t kXorMappedAddress = 0x0020;
+constexpr uint16_t kResponseOrigin = 0x802B;
+constexpr uint16_t kOtherAddress = 0x802C;
 
 // STUN Binding wire layout in the UDP payload (network byte order).
 // The header uses 32-bit rows. Message offsets are in bytes.
@@ -68,9 +76,9 @@ static unsigned Get(base::ConstBuffer b, size_t i) {
 
 // Write the address TLV. The value length includes the reserved byte, family,
 // port and address. All supported address sizes already end on a word boundary.
-static void Endpoint(Bytes& b, unsigned type, Address a) {
+static void WriteAddressAttribute(Bytes& b, unsigned type, Address a) {
   unsigned n = a.host().IsIPv4() ? 4 : 16;
-  bool mask = type == 32;
+  bool mask = type == kXorMappedAddress;
   Put(b, type);
   Put(b, n + 4);
   Put(b, n == 4 ? 1 : 2);
@@ -100,13 +108,13 @@ Bytes Encode(const Message& m) {
     Put(b, m.change);
   }
   if (m.mapped) {
-    Endpoint(b, 32, *m.mapped);
+    WriteAddressAttribute(b, kXorMappedAddress, *m.mapped);
   }
   if (m.origin) {
-    Endpoint(b, 0x802b, *m.origin);
+    WriteAddressAttribute(b, kResponseOrigin, *m.origin);
   }
   if (m.other) {
-    Endpoint(b, 0x802c, *m.other);
+    WriteAddressAttribute(b, kOtherAddress, *m.other);
   }
   // The length excludes the fixed header. The supported attributes fit in
   // the low byte, so the high byte written above stays zero.
@@ -144,16 +152,18 @@ std::optional<Message> Decode(base::ConstBuffer b) {
       }
       changed = true;
       m.change = Get(b, p + 2);
-    } else if (t == 1 || t == 32 || t == 0x802b || t == 0x802c) {
+    } else if (t == kMappedAddress || t == kXorMappedAddress ||
+               t == kResponseOrigin || t == kOtherAddress) {
       if (!m.response || (n != 8 && n != 20) || Get(b, p) != (n == 8 ? 1 : 2)) {
         return {};
       }
-      // Undo the same bytewise mask used by Endpoint. IPv6 consumes all
-      // 16 mask bytes, including the transaction ID following the cookie.
+      // Reverse the mask applied by WriteAddressAttribute. IPv6 uses
+      // all 16 bytes of the cookie and transaction ID.
+      const bool mask = t == kXorMappedAddress;
       unsigned char raw[16]{};
       for (unsigned i = 0; i < n - 4; i++) {
         raw[i] = std::to_integer<unsigned char>(
-            b[p + 4 + i] ^ (t == 32 ? b[4 + i] : std::byte{}));
+            b[p + 4 + i] ^ (mask ? b[4 + i] : std::byte{}));
       }
       base::IpAddress host;
       if (n == 8) {
@@ -165,11 +175,11 @@ std::optional<Message> Decode(base::ConstBuffer b) {
         std::memcpy(&a, raw, 16);
         host = base::IpAddress(a);
       }
-      auto& out = t == 1        ? plain
-                  : t == 32     ? m.mapped
-                  : t == 0x802b ? m.origin
-                                : m.other;
-      auto port = Get(b, p + 2) ^ (t == 32 ? 0x2112 : 0);
+      auto& out = t == kMappedAddress      ? plain
+                  : t == kXorMappedAddress ? m.mapped
+                  : t == kResponseOrigin   ? m.origin
+                                           : m.other;
+      auto port = Get(b, p + 2) ^ (mask ? 0x2112 : 0);
       if (out || !port || host == base::IpAddress::Any4() ||
           host == base::IpAddress::Any6()) {
         return {};

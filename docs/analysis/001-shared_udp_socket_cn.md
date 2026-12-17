@@ -421,7 +421,7 @@ A 和 B 的响应可能来自同一端点，地址不足以区分它们。每笔
 ```cpp
 coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        Address target,
-                       unsigned change,
+                       ChangeRequest change,
                        Address expected,
                        int ms) {
   ...

@@ -188,7 +188,7 @@ static Task Filter(StunProbeResult& probe,
   // ask(destination, CHANGE-REQUEST flags, expected reply source) uses the
   // same local socket throughout. Zero flags request a normal Binding reply
   // from A:p. Without a baseline mapping we cannot compare later replies.
-  probe.initial_binding = co_await ask(a, 0, a);
+  probe.initial_binding = co_await ask(a, ChangeRequest::None, a);
   if (!probe.initial_binding.message ||
       !probe.initial_binding.message->mapped) {
     co_return;
@@ -221,7 +221,7 @@ static Task Filter(StunProbeResult& probe,
   // Test II: set both change-IP (0x04) and change-port (0x02). A reply
   // from B:q for the original mapping shows that a previously uncontacted
   // IP and port can reach us. Record only sources actually observed.
-  auto both = co_await ask(a, 6, b);
+  auto both = co_await ask(a, ChangeRequest::IpAndPort, b);
   probe.change_both = CompareBinding(both, n);
   if (probe.change_both == ProbeStatus::Success) {
     probe.response_sources.push_back(b);
@@ -230,7 +230,7 @@ static Task Filter(StunProbeResult& probe,
     // Test III: change only the reply port (0x02). If A:q succeeds after
     // B:q timed out, the peer IP appears to matter but its port does not.
     // A changed mapping or a non-timeout error leaves filtering Unknown.
-    auto port = co_await ask(a, 2, aq);
+    auto port = co_await ask(a, ChangeRequest::Port, aq);
     probe.change_port = CompareBinding(port, n);
     if (probe.change_port == ProbeStatus::Success) {
       probe.response_sources.push_back(aq);
@@ -240,7 +240,7 @@ static Task Filter(StunProbeResult& probe,
       // path or an expired mapping before inferring that only the contacted
       // IP and port are allowed. Packet loss or a server that ignores change
       // requests can still produce the same observations.
-      auto check = co_await ask(a, 0, a);
+      auto check = co_await ask(a, ChangeRequest::None, a);
       probe.filter_check = CompareBinding(check, n);
       if (probe.filter_check == ProbeStatus::Success) {
         n.filtering = FilteringBehavior::AddressPortDependent;
@@ -268,7 +268,7 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   // Each ordinary Binding request (flags = 0) expects a reply from its own
   // destination. Change only the destination IP from A:p to B:p. A different
   // local address would introduce a second variable, invalidating the test.
-  auto second = co_await ask(bp, 0, bp);
+  auto second = co_await ask(bp, ChangeRequest::None, bp);
   if (!second.message || second.local != n.local) {
     co_return;
   }
@@ -276,7 +276,7 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
 
   // Keep IP B and change only the port from p to q. Filter may already have
   // received a reply from B:q, so Add counts this source only once.
-  auto third = co_await ask(b, 0, b);
+  auto third = co_await ask(b, ChangeRequest::None, b);
   if (!third.message || third.local != n.local) {
     co_return;
   }
@@ -295,12 +295,12 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   }
   // If A:p and B:p agree but B:q differs, neither branch above applies.
   // Leave mapping Unknown and still collect the fourth allocation sample.
-  auto fourth = co_await ask(aq, 0, aq);
+  auto fourth = co_await ask(aq, ChangeRequest::None, aq);
 
   // Revisit A:p even if A:q failed. A missing reply, a new local address
   // or a changed baseline makes the earlier comparisons unreliable. Clear
   // both behaviors and the mapping so Summarize skips this entire probe.
-  auto final = co_await ask(a, 0, a);
+  auto final = co_await ask(a, ChangeRequest::None, a);
   probe.final_check = CompareBinding(final, n);
   if (probe.final_check != ProbeStatus::Success) {
     probe.unstable_binding = true;
@@ -557,7 +557,7 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
                                              int ms) {
   // Capture the primary socket for the entire round. A filtering test can
   // expect a response from a different address than the request destination.
-  Probe ask = [s, ms](Address t, unsigned change, Address expected) {
+  Probe ask = [s, ms](Address t, ChangeRequest change, Address expected) {
     return Bind(s, t, change, expected, ms);
   };
   auto result =
@@ -585,7 +585,8 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
       continue;
     }
     result.extra_target = probe.target;
-    auto reply = co_await Bind(*other, probe.target, 0, probe.target, ms);
+    auto reply = co_await Bind(*other, probe.target, ChangeRequest::None,
+                               probe.target, ms);
     ApplyExtra(result, reply);
     if (reply.message) {
       break;
@@ -604,7 +605,7 @@ coro::Task<NatInfo> DetectNatType(SharedUdpSocket::Ptr s,
                                   Address target,
                                   NetworkId net,
                                   int ms) {
-  Probe ask = [s, ms](Address t, unsigned change, Address expected) {
+  Probe ask = [s, ms](Address t, ChangeRequest change, Address expected) {
     return Bind(s, t, change, expected, ms);
   };
   co_return co_await Measure(target, std::move(ask), net);

@@ -168,7 +168,7 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
                                              NetworkId net,
                                              int ms) {
   // 按值捕获共享指针 s 和首轮超时 ms。每次 ask 都在同一个主 Socket 上执行。
-  Probe ask = [s, ms](Address t, unsigned change, Address expected) {
+  Probe ask = [s, ms](Address t, ChangeRequest change, Address expected) {
     // t 指定请求去向，expected 指定谁能回包。换源测试故意让二者不同。
     return Bind(s, t, change, expected, ms);
   };
@@ -181,7 +181,7 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
 
 `Probe` 是一个[可调用对象类型](../../p2p/nat/nat_detector.h#L159)。闭包按值保存同一个 `s` 和首轮等待时间 `ms`，每次调用 `ask` 都把它们传给 `Bind`。代码只移动了目标向量和可调用对象，没有为每台服务重新绑定端口。否则端口变化可能来自本机换了 Socket，无法归因于访问目标变化。
 
-把 `ask(t, change, expected)` 读成一句话就容易理解后面的协议流程。**把请求发给 t，要求服务器按 change 换源，只接受 expected 发来的匹配响应。** 普通请求的第一个和第三个参数相同，过滤测试中它们可以不同。
+把 `ask(t, change, expected)` 读成一句话就容易理解后面的协议流程。**把请求发给 t，要求服务器按 change 换源，成功响应只接受 expected 发来的匹配报文。** 普通请求的第一个和第三个参数相同，过滤测试中它们可以不同。
 
 ### 2.3 `ProbeNatBehavior` 为什么先完成所有过滤测试，再测映射
 
@@ -228,7 +228,7 @@ coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address> input,
 - 第一处 `allOf` 等所有过滤测试结束。假设要验证尚未联系过的 B:q 能否回包，若另一个协程先向 B:q 发包，NAT 可能已经放行它。此时收到回复就无法说明原来的过滤条件。
 - 第二处 `allOf` 保证所有映射测试和必要的复核已经结束。若提前汇总，稍后被撤销的映射就可能进入分类。
 
-两次等待只能约束本轮发包顺序。先前的业务流量也可能让 NAT 放行某个来源，因此调用方最好提供新 Socket。接下来跟进第一行的 `Filter`，看它发出的第一笔 `ask(a, 0, a)` 如何填入本地端点和公网映射。
+两次等待只能约束本轮发包顺序。先前的业务流量也可能让 NAT 放行某个来源，因此调用方最好提供新 Socket。接下来跟进第一行的 `Filter`，看它发出的第一笔 `ask(a, ChangeRequest::None, a)` 如何填入本地端点和公网映射。
 
 <a id="binding"></a>
 
@@ -248,8 +248,8 @@ static Task Filter(StunProbeResult& probe,
   auto a = probe.target;
   // n 是当前探测行的引用，修改 n 就会更新 probe.nat_info。
   auto& n = probe.nat_info;
-  // change=0 请求普通 Binding，要求 A:p 自己回复，建立基准映射 M0。
-  probe.initial_binding = co_await ask(a, 0, a);
+  // ChangeRequest::None 请求普通 Binding，要求 A:p 自己回复，建立基准映射 M0。
+  probe.initial_binding = co_await ask(a, ChangeRequest::None, a);
   // 没有 M0 就无法判断后续映射是否变化。保留原始失败信息供 demo 输出。
   if (!probe.initial_binding.message ||
       !probe.initial_binding.message->mapped) {
@@ -264,7 +264,7 @@ static Task Filter(StunProbeResult& probe,
 }
 ```
 
-把第一轮第一行代入。`ask(a, 0, a)` 发普通 Binding，请求和期望回复都使用 `211.159.178.231:8489`。
+把第一轮第一行代入。`ask(a, ChangeRequest::None, a)` 发普通 Binding，请求和期望回复都使用 `211.159.178.231:8489`。
 
 | 地址 | 第一行的值 | 何时读到 |
 |---|---|---|
@@ -277,147 +277,155 @@ static Task Filter(StunProbeResult& probe,
 
 ### 3.2 `Bind` 如何用回复来源和事务 ID 匹配并发请求
 
-[Bind](../../p2p/stun/stun.cc#L50) 为每笔事务生成随机 ID，编码一次请求。它先通过 [RegisterPacketHandler](../../p2p/core/shared_udp_socket.cc#L124) 注册优先级为 100 的处理器，再开始发送。[DispatchPackets](../../p2p/core/shared_udp_socket.cc#L155) 跳过截断或缺少本地目的地址的包，再按优先级尝试匹配。某笔事务返回 `true` 后，本包分发结束。若 STUN 事务均未认领该包，轮到优先级为 0 的业务通道时，[DispatchChannel](../../p2p/core/shared_udp_socket.cc#L216) 会按本地和远端地址对查找通道。
+[Bind](../../p2p/stun/stun.cc#L20-L37) 为每笔事务生成一个随机 ID，编码一次请求。它先通过 [RegisterPacketHandler](../../p2p/core/shared_udp_socket.cc#L124-L152) 注册优先级为 100 的处理器，再开始发送。[DispatchPackets](../../p2p/core/shared_udp_socket.cc#L190-L239) 跳过截断或缺少本地目的地址的包，按优先级尝试匹配。某笔事务返回 `true` 后，本包分发结束。若没有订阅认领，优先级为 0 的业务通道还有机会通过 [DispatchChannel](../../p2p/core/shared_udp_socket.cc#L252-L277) 按地址对匹配。
 
-[`Bind`](../../p2p/stun/stun.cc#L45) · [stun.cc · L70–87](../../p2p/stun/stun.cc#L70-L87)
+[Bind 的接收回调](../../p2p/stun/stun.cc#L43-L76) 区分换源成功和协议错误。假设请求发往 A:p，要求 B:q 回复，A:p 返回的成功响应不能证明 B:q 能穿过 NAT，但 A:p 返回的 420 能说明服务端拒绝了换源请求。
 
 ```cpp
 coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        Address target,
-                       unsigned change,
+                       ChangeRequest change,
                        Address expected,
                        int ms) {
-  // ...
+  // ... 生成事务 ID，构造发送报文
+  auto result = std::make_shared<Result>();
   auto subscription = io->RegisterPacketHandler(
       100,
-      [result, expected, id = req.id](auto& d) {
-        // 先比对实际 UDP 来源。请求换源时，原服务器自己回包也不合格。
-        if (d.peer != expected) {
-          // false 表示本订阅者不消费该包，DispatchPackets 还能把它交给其他事务。
+      [result, target, expected, id = req.id](auto& d) {
+        // 已触发的事件会一直保持就绪，避免迟到的重复包改写结果。
+        // 保留原地址 target，因为服务端可以从那里报告协议错误。
+        if (result->ready.triggered() ||
+            (d.peer != expected && d.peer != target)) {
           return false;
         }
-        // 通过来源检查才解析报文，避免把其他协议的数据当成 STUN 结果。
         auto m = Decode(d.payload);
-        // 同一服务器可以并发处理多笔事务，必须用 ID 匹配当前请求。
-        // 响应若声明了来源，还要核对声明值。映射 IP 的地址族也应与预期来源一致。
-        if (!m || !m->response || m->id != id ||
-            (m->origin && m->origin != expected) ||
-            m->mapped->host().family() != expected.host().family()) {
+        if (!m || m->id != id) {
+          // 允许同一 Socket 上的其他事务继续匹配这份报文。
           return false;
         }
-        // Decode 保证成功响应有映射，DispatchPackets 保证收包元数据有本地端点。
-        result->reply = {m, *d.info.local_address};
-        // 先写完 reply 再唤醒协程，否则恢复执行时可能读到未完成的结果。
+        if (m->type == MessageType::BindingError) {
+          // 保存错误详情。此时没有可用于比较的映射，也不应报告超时。
+          result->reply.error = std::move(m->error);
+        } else {
+          // 成功必须来自期望地址，并核对可选的来源声明和映射地址族。
+          if (m->type != MessageType::BindingSuccess || d.peer != expected ||
+              (m->origin && m->origin != expected) ||
+              m->mapped->host().family() != expected.host().family()) {
+            return false;
+          }
+          // 保存服务端观测值和本机实际收包地址。
+          result->reply = {std::move(m), *d.info.local_address};
+        }
+        // 结果写完后再触发本次事务的事件，唤醒等待中的 Bind。
         result->ready.trigger();
-        // 当前事务已接收该包，停止向后分发。
         return true;
       },
       [result](auto) {
-        // ...
+        // Socket 接收错误也能结束等待。若已有结果，保留先到的响应。
+        if (result->ready.triggered()) {
+          return;
+        }
+        result->ready.trigger();
       });
-  // ...
+  // ... 发送和重传期间始终持有 subscription
 }
 ```
 
-按代码次序，第一关比较实际来源。第二关验证消息类型、事务 ID、可选的 `RESPONSE-ORIGIN` 和映射地址族。第三步把消息与本地端点一起保存，再触发事件恢复等待中的协程。
+两笔事务同时发向 A:p 时，各自拥有独立的 `Result`。即使响应乱序到达，也只有 ID 匹配的事务会触发自己的 `ready`。可对照 [Reordered 测试](../../tests/m2.cc#L496-L533) 查看重复和乱序回复。
 
-例如两笔事务同时发向 A:p，响应乱序到达。两者都能通过来源检查，只有 ID 相同的订阅者会触发 `ready`。另一个返回 `false`，让同一个数据报继续匹配其他订阅者。[Reordered 测试](../../tests/m2.cc#L432) 可用于跟踪这条路径。
-
-`m->mapped` 是可选值，为什么这里能直接取地址族？约束来自 [Decode](../../p2p/stun/codec.cc#L119)。它先检查报头长度、Magic Cookie 和消息类型，从偏移 8 复制 12 字节事务 ID，再逐项解析属性。
-
-[`Decode`](../../p2p/stun/codec.cc#L119) · [codec.cc · L168–172](../../p2p/stun/codec.cc#L168-L172)
+`m->mapped` 是可选值，为什么成功分支可以直接读取地址族？[Decode](../../p2p/stun/codec.cc#L341-L343) 调用 [Parse](../../p2p/stun/codec.cc#L206-L224) 校验报头、消息类型和事务 ID 的字节范围，再解析属性。[地址解码](../../p2p/stun/codec.cc#L273-L305) 只允许成功响应携带地址。
 
 ```cpp
-std::optional<Message> Decode(base::ConstBuffer b) {
-  // ...
+static std::optional<Message> Parse(base::ConstBuffer b,
+                                    std::optional<BindingError>* issue) {
+  // ... 校验报头，确定消息类型，准备 plain 和 m
   for (size_t pos = 20; pos < b.size();) {
     auto t = Get(b, pos), n = Get(b, pos + 2);
     size_t p = pos + 4;
     // ...
-    if (t == 3) {
+    if (t == kChangeRequest) {
+      // ... 省略换源、指纹、软件标识和错误相关分支
+    } else if (t == kMappedAddress || t == kXorMappedAddress ||
+               t == kResponseOrigin || t == kOtherAddress) {
       // ...
-    } else if (t == 1 || t == 32 || t == 0x802b || t == 0x802c) {
+      const bool mask = t == kXorMappedAddress;
       // ...
       // out 绑定到将要写入的字段。普通地址先存 plain，XOR 地址直接写 m.mapped。
       // 0x802b 表示回复来源，0x802c 表示可用于后续探测的备用地址。
-      auto& out = t == 1        ? plain
-                  : t == 32     ? m.mapped
-                  : t == 0x802b ? m.origin
-                                : m.other;
+      auto& out = t == kMappedAddress      ? plain
+                  : t == kXorMappedAddress ? m.mapped
+                  : t == kResponseOrigin   ? m.origin
+                                           : m.other;
       // 端口位于属性值偏移 2 处。只有 XOR 地址需要与 Cookie 高 16 位异或还原。
-      auto port = Get(b, p + 2) ^ (t == 32 ? 0x2112 : 0);
+      auto port = Get(b, p + 2) ^ (mask ? 0x2112 : 0);
       // ...
-    } else if (t < 0x8000 && t != 6 && t != 8 && t != 0x24 && t != 0x25 &&
-               t != 0x26) {
-      // ...
+    } else if (t < 0x8000) {
+      // ... 处理其他必选属性
     }
   }
-  // ...
-}
-```
-
-`t == 32` 表示 XOR-MAPPED-ADDRESS。端口用 Cookie 高 16 位 `0x2112` 还原，地址按[逐字节异或逻辑](../../p2p/stun/codec.cc#L153)还原。`plain` 暂存普通 MAPPED-ADDRESS。解析完成时执行以下检查。
-
-[`Decode`](../../p2p/stun/codec.cc#L119) · [codec.cc · L183–190](../../p2p/stun/codec.cc#L183-L190)
-
-```cpp
-std::optional<Message> Decode(base::ConstBuffer b) {
-  // ...
-  // Prefer XOR-MAPPED-ADDRESS regardless of the order of the two attributes.
-  // 两种属性可能按任意顺序出现。只有没有 XOR 地址时才采用普通地址。
+  // ... 检查错误响应及其属性
+  m.include_mapped = plain.has_value();
+  // 两种映射同时出现时，优先使用 XOR 地址，与出现顺序无关。
   if (!m.mapped) {
     m.mapped = plain;
   }
-  // 请求可以不带映射。成功响应缺少映射就不能作为探测结果。
-  if (m.response && !m.mapped) {
+  // 只有成功响应必须有映射。错误响应通过独立的 error 字段传递。
+  if (success && !m.mapped) {
     return {};
   }
-  // 到达这里的响应已满足 Bind 访问 m->mapped 的前置条件。
   return m;
 }
 ```
 
-因此两种映射属性同时出现时优先使用 XOR 结果。成功响应若没有任何可用映射，`Decode` 返回空值，前面的 `!m` 已经挡住它。这个保证对真实 `Bind` 成立。自行给 `ProbeNatBehavior` 注入测试探针时，也要保证有消息的成功回复携带映射，因为后面的 `Map` 会直接解引用。
+[WriteAddressAttribute](../../p2p/stun/codec.cc#L86-L100) 编码 XOR 映射时对端口使用 `0x2112`，对 IP 使用报头中的 Cookie 和 IPv6 所需的事务 ID 字节。[Parse 收尾](../../p2p/stun/codec.cc#L330-L338) 拒绝缺少映射的成功响应。自行给 `ProbeNatBehavior` 注入测试探针时，也要保证 `Reply::message` 有值就携带映射，因为后面的 `Map` 会直接解引用。
 
-### 3.3 `Bind` 如何区分发送失败、未匹配回复和超时
+### 3.3 `Bind` 如何区分成功、协议错误、本地失败和超时
 
-[`Bind`](../../p2p/stun/stun.cc#L45) · [stun.cc · L96–111](../../p2p/stun/stun.cc#L96-L111)
+[发送与等待循环](../../p2p/stun/stun.cc#L77-L100) 使用同一事件完成两件事。`triggered()` 同步查询接收侧是否已有结果，`get()` 提供可等待对象。调用 `trigger()` 会记住触发状态并唤醒等待者。
 
 ```cpp
 coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        Address target,
-                       unsigned change,
+                       ChangeRequest change,
                        Address expected,
                        int ms) {
   // ...
   // 最多发送三次，包含首发。每次复用同一份编码报文和事务 ID。
   for (int i = 0; i < 3; i++) {
-    // 提交发送失败时立即结束。空 Reply 的 timeout 默认为 false。
-    if (!Send(*io, target, bytes, result).ok()) {
+    // 等待本地发送完成。发送失败时没有可用于判断过滤行为的观测。
+    auto sent = co_await io->async_send(packet);
+    if (!sent.status.ok()) {
       co_return Reply{};
     }
-    // 回复或失败事件与计时器竞争。计时器先到时，本轮等待结束，事务仍可重试。
-    co_await coro::anyOf(
-        result->ready.get(),
-    // ms 左移 i 位，默认等待窗口依次是 300、600、1200 毫秒。
-        io->executor().WaitFor(base::TimeDelta::FromMilliseconds(ms << i)));
-    // 事件既可能表示成功，也可能表示异步发送或接收失败。两者都停止重试。
-    if (result->failed || result->reply.message) {
+    // 收包回调可能比发送完成更早执行。事件会保留触发状态。
+    if (result->ready.triggered()) {
       co_return result->reply;
     }
+    // 同时等待本笔事务的事件和本轮计时器。一项完成后请求取消另一项。
+    co_await coro::anyOf(
+        result->ready.get(),
+        io->executor().WaitFor(base::TimeDelta::FromMilliseconds(ms << i)));
+    // 只要接收侧已经触发事件，就返回成功消息、协议错误或接收失败。
+    if (result->ready.triggered()) {
+      co_return result->reply;
+    }
+    // 计时器到期且事件尚未触发。保留原订阅，仍能接收上一轮的迟到响应。
   }
-  // 只有三轮等待都没得到结果才标记超时。Filter 会据此决定是否试下一种换源。
+  // 三轮等待全部耗尽，Filter 才能将这次观测记为超时。
   co_return Reply{{}, {}, true};
 }
 ```
 
-同一笔事务的重试复用编码后的请求和事务 ID。默认 `ms=300`，三次等待分别为 300、600、1200 ms。三次都没有匹配回复才到达结尾的 `timeout=true`。约 2.1 秒是单笔事务的等待总和，整轮可能有多笔串行事务。
+默认 `ms=300`，三次响应窗口分别为 300、600、1200 ms。2.1 秒是单笔事务的累计响应等待上限，不包括本地发送和调度时间。整轮可能有多笔串行事务。事件与协程之间的唤醒顺序见 [STUN Binding 源码解析第 5 节](003-stun_cn.md)。
 
-| `Bind` 返回值 | 典型原因 | `Filter` 接下来能做什么 |
+| `Bind` 返回值 | 典型原因 | 对过滤测试的影响 |
 |---|---|---|
-| 有消息 | 收到匹配响应 | 读取映射，按当前测试要求比较 |
-| 无消息且 `timeout=true` | 三次等待均结束 | 如果正在做换源实验，可以进入下一项排查 |
-| 无消息且 `timeout=false` | 无效输入、随机数生成失败、发送失败等 | 缺少有效测量，不能据此判定过滤规则 |
+| `message` 有值 | 收到匹配的成功响应 | 继续核对本地地址及映射是否与基准一致 |
+| `error` 有值 | 如单 Socket 服务返回 420，拒绝换源 | 记为 `Error`，不能据此推断 NAT 拦截 |
+| `timeout=true` | 三次响应窗口均耗尽 | 双换源超时后才试只换端口，后者也超时才复查原地址 |
+| `message` 和 `error` 均为空且未超时 | 参数、随机数生成、发送或接收失败 | 记为 `Error`，缺少可用于分类的观测 |
+
+例如第一次换源测试收到 420，[CompareBinding](../../p2p/nat/nat_detector.cc#L168-L180) 会返回 `Error`。[Filter](../../p2p/nat/nat_detector.cc#L221-L249) 不进入只换端口的超时分支，过滤行为保留 `Unknown`。可对照 [Transactions](../../tests/m2.cc#L572-L576) 中对错误码和 `timeout` 的断言。
 
 回到 `Filter`。初次请求失败时，这个目标没有可用的基准映射。成功时，`Filter` 保存 `local`、`mapped` 和第一个回复来源。此时确认的只有主目标可以回包。要判断其他来源能否通过 NAT，下一笔请求必须让服务器改变回复来源，同时保持客户端的请求目标不变。
 
@@ -425,13 +433,13 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
 
 ## 4. 过滤测试：固定请求目标，改变回复来源
 
-公网日志没有逐笔记录换源请求。为看清 `Filter` 如何判定过滤行为，第 4、5 节使用 [Models](../../tests/m2.cc#L91) 中的 `Model{3, 3, 1}`，连续跟踪八笔事务。前四笔测试过滤，后四笔测试映射并复核基准。
+公网日志没有逐笔记录换源请求。为看清 `Filter` 如何判定过滤行为，第 4、5 节使用 [Models](../../tests/m2.cc#L153) 中的 `Model{3, 3, 1}`，连续跟踪八笔事务。前四笔测试过滤，后四笔测试映射并复核基准。
 
 **样本说明**　模型的本地端口是 5000，公网端口从 40000 开始。这些数值只用于演算。[第 6 节](#summary) 会回到实测的 `L:63730`，不会把模型端口计入公网结果。
 
 ### 4.1 `Alternate` 如何判断备用地址能否用于换源测试
 
-[测试模型](../../tests/m2.cc#L50) 的主目标是 `192.0.2.1:3478`，记作 A:p。它在初次 Binding 响应的 `OTHER-ADDRESS` 属性里给出备用服务端地址 `192.0.2.2:3479`，记作 B:q。`mapped` 描述客户端的公网映射，`other` 则提供服务端可用于对照的另一个 IP 和端口。
+[测试模型](../../tests/m2.cc#L112) 的主目标是 `192.0.2.1:3478`，记作 A:p。它在初次 Binding 响应的 `OTHER-ADDRESS` 属性里给出备用服务端地址 `192.0.2.2:3479`，记作 B:q。`mapped` 描述客户端的公网映射，`other` 则提供服务端可用于对照的另一个 IP 和端口。
 
 [`Alternate`](../../p2p/nat/nat_detector.cc#L152) · [nat_detector.cc · L152–166](../../p2p/nat/nat_detector.cc#L152-L166)
 
@@ -515,7 +523,7 @@ static Task Filter(StunProbeResult& probe,
 
 第一次 `allOf` 只能阻止 `Map` 抢先发送。假如用户同时把 B:p 配成另一台主目标，它自己的 `Filter` 一上来就会向 B:p 发包。对于只按来源 IP 放行的设备，这可能已经允许 B:q 回包。哪怕 B:p 本身超时，出站动作也已发生。
 
-所以代码对 B 比较整个主机地址，防止向 B 的任何端口发包干扰实验。对 A 只检查准确的 A:q，因为客户端本来就必须联系 A:p。命中条件后退出的是当前行的过滤测试，后面仍然可以单独执行 `Map`。[目标冲突测试](../../tests/m2.cc#L229) 验证此时过滤保持 Unknown。
+所以代码对 B 比较整个主机地址，防止向 B 的任何端口发包干扰实验。对 A 只检查准确的 A:q，因为客户端本来就必须联系 A:p。命中条件后退出的是当前行的过滤测试，后面仍然可以单独执行 `Map`。[目标冲突测试](../../tests/m2.cc#L291) 验证此时过滤保持 Unknown。
 
 ### 4.3 `CHANGE-REQUEST` 的两个标志如何区分三种过滤行为
 
@@ -529,7 +537,7 @@ static Task Filter(StunProbeResult& probe,
   auto& n = probe.nat_info;
   // ...
   // 目的地始终是 A:p。掩码 6 同时切换 IP 与端口，期望从 B:q 收到回复。
-  auto both = co_await ask(a, 6, b);
+  auto both = co_await ask(a, ChangeRequest::IpAndPort, b);
   // 同时核对本地端点和公网映射。
   probe.change_both = CompareBinding(both, n);
   if (probe.change_both == ProbeStatus::Success) {
@@ -538,7 +546,7 @@ static Task Filter(StunProbeResult& probe,
     n.filtering = FilteringBehavior::EndpointIndependent;
   } else if (probe.change_both == ProbeStatus::Timeout) {
     // 只有前一步超时才走到这里。掩码 2 只换端口，期望 A:q 回复。
-    auto port = co_await ask(a, 2, aq);
+    auto port = co_await ask(a, ChangeRequest::Port, aq);
     probe.change_port = CompareBinding(port, n);
     if (probe.change_port == ProbeStatus::Success) {
       probe.response_sources.push_back(aq);
@@ -546,7 +554,7 @@ static Task Filter(StunProbeResult& probe,
       n.filtering = FilteringBehavior::AddressDependent;
     } else if (probe.change_port == ProbeStatus::Timeout) {
       // 两次换源超时也可能是路径中断。向原目标做一次不换源的对照请求。
-      auto check = co_await ask(a, 0, a);
+      auto check = co_await ask(a, ChangeRequest::None, a);
       // 原目标仍能回复且 M0 未变，才推断 IP 和端口都受限。否则保持 Unknown。
       probe.filter_check = CompareBinding(check, n);
       if (probe.filter_check == ProbeStatus::Success) {
@@ -561,13 +569,13 @@ static Task Filter(StunProbeResult& probe,
 }
 ```
 
-这里的 6 和 2 是 CHANGE-REQUEST 的位标志。对照本项目的 [StunServer::Start](../../p2p/stun/stun.cc#L160) 可以直接算出期望来源。服务端按 `[A:p, A:q, B:p, B:q]` 放置四个 Socket，用 `i ^ (m->change >> 1)` 选择回复 Socket。向 A:p 发包时 `i=0`。
+`ChangeRequest::IpAndPort` 和 `ChangeRequest::Port` 分别对应线上的 `0x06` 和 `0x02`。对照本项目的 [ServerRun::Handle](../../p2p/stun/stun_server.cc#L164-L174) 可以直接算出期望来源。服务端按 `[A:p, A:q, B:p, B:q]` 放置四个 Socket，用 `i ^ (static_cast<unsigned>(m->change) >> 1)` 选择回复 Socket。向 A:p 发包时 `i=0`。
 
 | 调用 | 掩码右移一位 | 实际发往 | 期望来自 | 要回答的问题 |
 |---|---:|---|---|---|
-| `ask(a, 0, a)` | 0 | A:p | A:p | 主路径和初始映射是否可用？ |
-| `ask(a, 6, b)` | 3 | A:p | B:q | 从未主动联系过的 IP 能回包吗？ |
-| `ask(a, 2, aq)` | 1 | A:p | A:q | 已联系的 IP 换端口能回包吗？ |
+| `ask(a, ChangeRequest::None, a)` | 0 | A:p | A:p | 主路径和初始映射是否可用？ |
+| `ask(a, ChangeRequest::IpAndPort, b)` | 3 | A:p | B:q | 从未主动联系过的 IP 能回包吗？ |
+| `ask(a, ChangeRequest::Port, aq)` | 1 | A:p | A:q | 已联系的 IP 换端口能回包吗？ |
 
 注意三次请求的第一项都是 `a`。此时客户端没有主动访问 B:q 或 A:q。再看两个 `else if`，它们明确要求 `timeout`。如果收到的消息携带了不同映射，当前比较不成立，同时也没有超时，代码会保留 Unknown，不会继续往更严格的类别推断。
 
@@ -605,13 +613,13 @@ sequenceDiagram
 
 模型把目标匹配与回复来源匹配分开。先看决定匹配方式的代码。
 
-[`Model::operator()`](../../tests/m2.cc#L59) · [m2.cc · L68–80](../../tests/m2.cc#L68-L80)
+[`Model::operator()`](../../tests/m2.cc#L121) · [m2.cc · L130–142](../../tests/m2.cc#L130-L142)
 
 ```cpp
 struct Model {
   // ...
   coro::Task<Reply> operator()(Address target,
-                               unsigned change,
+                               ChangeRequest change,
                                Address source) {
   // ...
     // 模型用同一套比较规则模拟映射和过滤，两者分别传入各自的 mode。
@@ -638,7 +646,7 @@ struct Model {
 };
 ```
 
-`mapping=3` 要求访问的完整目标相同才复用映射；`filter=3` 要求回复来源与请求目标完全相同才交付。匹配失败时返回模拟超时。成功时，[端口计算式](../../tests/m2.cc#L84) 使用 `40000 + index * step`，这里 `step=1`、`expire=false`。本机固定为 `10.0.0.1:5000`，公网 IP 固定为 `203.0.113.2`。
+`mapping=3` 要求访问的完整目标相同才复用映射；`filter=3` 要求回复来源与请求目标完全相同才交付。匹配失败时返回模拟超时。成功时，[端口计算式](../../tests/m2.cc#L146) 使用 `40000 + index * step`，这里 `step=1`、`expire=false`。本机固定为 `10.0.0.1:5000`，公网 IP 固定为 `203.0.113.2`。
 
 | 第几笔 | 请求 → 期望来源 | 模型的处理 | 留给下一步的证据 |
 |---:|---|---|---|
@@ -647,7 +655,7 @@ struct Model {
 | 3 | A:p → A:q | 目标仍为 A:p，来源不匹配 | 超时，复核主目标 |
 | 4 | A:p → A:p | 命中下标 0，仍为 40000 | `filtering=APDF` |
 
-模型中的 `peers` 记录客户端主动访问过的目标，`probe.response_sources` 记录探测器采信的回复来源。前四笔结束时，两者都只有 A:p，模型在[换源请求入口](../../tests/m2.cc#L62)也检查了这一点。此时已得到 `filtering=APDF` 和初始映射 M0，但四笔请求都发给了 A:p，还无法判断更换目的地是否会改变映射。
+模型中的 `peers` 记录客户端主动访问过的目标，`probe.response_sources` 记录探测器采信的回复来源。前四笔结束时，两者都只有 A:p，模型在[换源请求入口](../../tests/m2.cc#L124)也检查了这一点。此时已得到 `filtering=APDF` 和初始映射 M0，但四笔请求都发给了 A:p，还无法判断更换目的地是否会改变映射。
 
 <a id="mapping"></a>
 
@@ -668,7 +676,7 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   Address aq(a.host(), b.port()), bp(b.host(), a.port());
   auto& n = probe.nat_info;
   // A:p 的基准 M0 已由 Filter 保存。现在访问 B:p，只改变目的 IP。
-  auto second = co_await ask(bp, 0, bp);
+  auto second = co_await ask(bp, ChangeRequest::None, bp);
   // 即使复用同一 Socket，实际收包接口也可能变化。不能把不同本地端点混在一起比较。
   if (!second.message || second.local != n.local) {
     // 这里退出只会缺少映射子类，初始 M0 没有被清除。
@@ -677,7 +685,7 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   // Add 会按完整端点去重，避免同一个来源在多个阶段重复计数。
   Add(probe.response_sources, bp);
   // 从 B:p 改为 B:q，只改变目的端口。把这一步与上一笔比较可隔离端口的影响。
-  auto third = co_await ask(b, 0, b);
+  auto third = co_await ask(b, ChangeRequest::None, b);
   if (!third.message || third.local != n.local) {
     co_return;
   }
@@ -722,11 +730,11 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
   auto& n = probe.nat_info;
   // ...
   // A:q 提供第四个端口样本。即便拿不到这份回复，仍要复核初始映射。
-  auto fourth = co_await ask(aq, 0, aq);
+  auto fourth = co_await ask(aq, ChangeRequest::None, aq);
   // Revisit the original target. A mapping that expired during the tests
   // could otherwise look like a destination-dependent mapping.
   // 再次访问 A:p。与第 4 笔不同，这次复核的是换目的地前后的映射稳定性。
-  auto final = co_await ask(a, 0, a);
+  auto final = co_await ask(a, ChangeRequest::None, a);
   // 无回复、本地端点变化或原映射变化，都使前面的对照失去基准。
   probe.final_check = CompareBinding(final, n);
   if (probe.final_check != ProbeStatus::Success) {
@@ -758,9 +766,9 @@ static Task Map(StunProbeResult& probe, const Probe& ask) {
 | 7 | A:q | 3 → 40003 | 增加一个分配样本 |
 | 8 | A:p | 0 → 40000 | 重访第一个目标，验证原映射仍然有效 |
 
-第 4 笔与第 8 笔都是 `ask(a, 0, a)`，却有不同后果。第 4 笔验证两次换源超时后主路径仍然可用，失败时不给出 APDF。第 8 笔要验证此前比较的基准仍然成立，失败时会撤销这行的映射和过滤结论。
+第 4 笔与第 8 笔都是 `ask(a, ChangeRequest::None, a)`，却有不同后果。第 4 笔验证两次换源超时后主路径仍然可用，失败时不给出 APDF。第 8 笔要验证此前比较的基准仍然成立，失败时会撤销这行的映射和过滤结论。
 
-[Models 的异常测试](../../tests/m2.cc#L111) 特意把这两种失败路径分开。
+[Models 的异常测试](../../tests/m2.cc#L173) 特意把这两种失败路径分开。
 
 | 场景 | 代码在哪里停下 | 后续汇总能看到什么 |
 |---|---|---|
@@ -1094,7 +1102,7 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
     // 每次尝试覆盖上一个目标。若全部失败，日志会显示最后尝试的地址。
     result.extra_target = probe.target;
     // 新 Socket 做普通 Binding，不重新执行整轮换源与换目的地测试。
-    auto reply = co_await Bind(*other, probe.target, 0, probe.target, ms);
+    auto reply = co_await Bind(*other, probe.target, ChangeRequest::None, probe.target, ms);
     // 无论成功还是失败，先保存这笔补测，再决定是否需要更新端口方向。
     ApplyExtra(result, reply);
     // 拿到消息即停止。即使 ApplyExtra 拒绝采用这份样本，也不会改问下一台。
@@ -1141,9 +1149,9 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
 
 ### 7.3 单公网 IP 对照实验：如何推断方向而不指定步长
 
-[NatDetectionModels](../../tests/m2.cc#L154) 把复杂的公网路径替换为可控返回值。看它如何构造两条普通映射。
+[NatDetectionModels](../../tests/m2.cc#L216) 把复杂的公网路径替换为可控返回值。看它如何构造两条普通映射。
 
-[`NatDetectionModels`](../../tests/m2.cc#L154) · [m2.cc · L163–175](../../tests/m2.cc#L163-L175)
+[`NatDetectionModels`](../../tests/m2.cc#L216) · [m2.cc · L225–237](../../tests/m2.cc#L225-L237)
 
 ```cpp
 Task NatDetectionModels() {
@@ -1153,10 +1161,10 @@ Task NatDetectionModels() {
     // 故意把 a 放两次，验证重复目标不会抬高有效计数。
     std::vector<Address> targets{a, a, b, c};
     // 测试只替换底层收发。目标去重、证据汇总和后续分类仍走生产代码。
-    Probe ask = [&](Address t, unsigned change,
+    Probe ask = [&](Address t, ChangeRequest change,
                     Address from) -> coro::Task<Reply> {
       // 模型只提供普通 Binding，没有备用地址，因此不应出现换源请求。
-      CHECK(change == 0 && t == from);
+      CHECK(change == ChangeRequest::None && t == from);
       // c 模拟无响应。它要保留在 probe_results 中，但不能算作有效目标。
       if (t == c) {
         co_return Reply{{}, {}, true};
@@ -1177,7 +1185,7 @@ Task NatDetectionModels() {
 
 向量里两个 a 合并成一项，c 超时。剩下 a、b，公网 IP 都是 `203.0.113.1`。`delta=1` 时原端口分别为 40000、40001。两行没有备用地址，无法区分 ADM 与 APDM，但 `changed=true`，因此主探测结束时 `mapping=Unknown`、`destination_dependent=true`。
 
-[测试接着调用](../../tests/m2.cc#L184) `ApplyExtra(result, response(40000 + 2 * delta, 5001))`。这次本地端口从 5000 换到 5001，额外公网端口为 40002，且公网 IP 未变。越过前置检查后，先求主映射区间。
+[测试接着调用](../../tests/m2.cc#L246) `ApplyExtra(result, response(40000 + 2 * delta, 5001))`。这次本地端口从 5000 换到 5001，额外公网端口为 40002，且公网 IP 未变。越过前置检查后，先求主映射区间。
 
 [`ApplyExtra`](../../p2p/nat/nat_detector.cc#L503) · [nat_detector.cc · L519–525](../../p2p/nat/nat_detector.cc#L519-L525)
 
@@ -1418,22 +1426,22 @@ ctest --test-dir build -C RelWithDebInfo -R '^p2p_m2$' --output-on-failure
 
 | 断点 | 建议观察 | 验证目的 |
 |---|---|---|
-| [Models](../../tests/m2.cc#L95) | `m == 3 && f == 3 && step == 1` | 固定第 4、5 节的目标模型 |
+| [Models](../../tests/m2.cc#L157) | `m == 3 && f == 3 && step == 1` | 固定第 4、5 节的目标模型 |
 | [Filter 初始回复后](../../p2p/nat/nat_detector.cc#L203) | `probe.target`、`probe.initial_binding.message->other`、`n.mapped` | 找到 A:p、B:q 和 M0 |
 | [Map 比较前](../../p2p/nat/nat_detector.cc#L288) | `n.mapped`、`x`、`y` | 核对 40000、40001、40002 |
 | [复核后](../../p2p/nat/nat_detector.cc#L319) | `samples`、`probe.response_sources` | 核对分配顺序与回复来源 |
 | [Summarize](../../p2p/nat/nat_detector.cc#L393) | `result.valid_target_count`、`response_sources`、`changed`、`n.destination_dependent` | 比较单个四端点目标与多台普通服务 |
-| [NatDetectionModels](../../tests/m2.cc#L184) | 选 `delta == 1`，单步跨过 `ApplyExtra` | 观察 `result.nat_info.allocation` 改变，主映射不变 |
+| [NatDetectionModels](../../tests/m2.cc#L246) | 选 `delta == 1`，单步跨过 `ApplyExtra` | 观察 `result.nat_info.allocation` 改变，主映射不变 |
 
 `Models` 和 `NatDetectionModels` 注入的是模拟探针，适合检查分类条件。要追踪真正的 UDP 收包、解码和超时，应改跑下表中的回环用例或启动 demo。模拟探针不会进入 `Bind` 的发送与等待循环。
 
 | 要验证的问题 | 阅读入口 |
 |---|---|
-| 三种映射和三种过滤组合怎样判定 | [Models](../../tests/m2.cc#L91) |
-| 普通服务、不同映射、额外端口怎样汇总 | [NatDetectionModels](../../tests/m2.cc#L154) |
-| 多目标如何复用同一个 UDP Socket | [MultiSocket](../../tests/m2.cc#L295) |
-| 乱序与重试如何处理 | [Reordered](../../tests/m2.cc#L432)、[Transactions](../../tests/m2.cc#L469) |
-| 四端点服务如何参与检测 | [Rectangle](../../tests/m2.cc#L559) |
+| 三种映射和三种过滤组合怎样判定 | [Models](../../tests/m2.cc#L153) |
+| 普通服务、不同映射、额外端口怎样汇总 | [NatDetectionModels](../../tests/m2.cc#L216) |
+| 多目标如何复用同一个 UDP Socket | [MultiSocket](../../tests/m2.cc#L359) |
+| 乱序与重试如何处理 | [Reordered](../../tests/m2.cc#L496)、[Transactions](../../tests/m2.cc#L534) |
+| 四端点服务如何参与检测 | [Rectangle](../../tests/m2.cc#L728) |
 | 如何启动本地服务和执行更多验证 | [M2 共享 UDP、STUN 和 NAT 验收](../m2_implementation.md) |
 
 ### 9.2 根据日志区分请求失败、证据不足和分类冲突
@@ -1453,13 +1461,13 @@ ctest --test-dir build -C RelWithDebInfo -R '^p2p_m2$' --output-on-failure
 
 **过滤置信度**按同一轮有效证据计算。`none` 表示证据不足或冲突，`single-source` 表示只有一个主目标 IP 提供结论，`corroborated` 表示至少两个不同主目标 IP 给出一致结论。同一 IP 的多个端口不能提高等级，观点冲突时会打印 `Conflicting filtering results.`。这些等级不代表概率，与端口预测的 `allocation_confidence` 分开使用。
 
-可用 [分流测试](../../tests/m2.cc#L208)、[复检失败与冲突测试](../../tests/m2.cc#L250) 核验上述分支。其余日志可按下表定位。
+可用 [分流测试](../../tests/m2.cc#L270)、[复检失败与冲突测试](../../tests/m2.cc#L312) 核验上述分支。其余日志可按下表定位。
 
 | 输出 | 先看哪里 | 能确定什么 |
 |---|---|---|
 | `DNS failed`、`invalid endpoint` | [目标选择](../../examples/nat_detect/main.cc#L119) | 地址解析或格式有误。重复端点会静默去重 |
-| `timeout` | [Bind 尾部](../../p2p/stun/stun.cc#L111) | 初始事务没有在等待窗口内取得匹配回复，不能单凭这一行断言 UDP 被封锁 |
-| `binding failed` | [初始检查](../../p2p/stun/stun.cc#L54) 与 [发送](../../p2p/stun/stun.cc#L97) | 无有效初始映射，且没有超时标志 |
+| `timeout` | [Bind 尾部](../../p2p/stun/stun.cc#L97-L99) | 初始事务没有在等待窗口内取得匹配回复，不能单凭这一行断言 UDP 被封锁 |
+| `binding failed` | [初始检查](../../p2p/stun/stun.cc#L25-L32)、[协议错误](../../p2p/stun/stun.cc#L57-L58) 与 [发送](../../p2p/stun/stun.cc#L80-L83) | 无有效初始映射且没有超时标志，先检查 `initial_binding.error`，再排查本地收发 |
 | `unstable binding` | [最终复核](../../p2p/nat/nat_detector.cc#L303) | 回访失败、本地端点变化或初始映射失效 |
 | `Fewer than two distinct response endpoints` | [来源合并](../../p2p/nat/nat_detector.cc#L349) | 可用的实际来源不足，增加重复域名未必有效 |
 | `Mappings differ; ADM versus APDM unresolved` | [跨目标比较](../../p2p/nat/nat_detector.cc#L417) | 已有目的相关证据，精细子类仍未知 |

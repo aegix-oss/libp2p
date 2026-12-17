@@ -23,6 +23,14 @@ enum class MessageType : uint16_t {
   BindingError = 0x0111,
 };
 
+// CHANGE-REQUEST selects which parts of the response source should change.
+enum class ChangeRequest : uint32_t {
+  None = 0x00,
+  Port = 0x02,
+  Ip = 0x04,
+  IpAndPort = 0x06,
+};
+
 enum class ErrorCode : uint16_t {
   BadRequest = 400,
   UnknownAttribute = 420,
@@ -41,9 +49,7 @@ struct Message {
   Id id{};
   MessageType type = MessageType::BindingRequest;
   std::optional<BindingError> error;
-  // CHANGE-REQUEST mask: 0 keeps the source, 2 changes port, 4 changes IP, and
-  // 6 changes both.
-  unsigned change = 0;
+  ChangeRequest change = ChangeRequest::None;
   // A zero-valued CHANGE-REQUEST still counts as present on the wire.
   bool has_change = false;
   // Also emit the legacy MAPPED-ADDRESS in behavior discovery responses.
@@ -87,7 +93,7 @@ struct Reply {
 // attempts wait 1, 2 and 4 times that interval after each send completes.
 base::coro::Task<Reply> Bind(SharedUdpSocket::Ptr,
                              Address target,
-                             unsigned change,
+                             ChangeRequest change,
                              Address expected,
                              int initial_ms = 300);
 

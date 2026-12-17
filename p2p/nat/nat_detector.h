@@ -159,7 +159,7 @@ class NatCache {
 // Binding operation taking a target, CHANGE-REQUEST flags, and expected
 // response source. Concurrent calls share one socket or a test network model.
 using Probe =
-    std::function<base::coro::Task<Reply>(Address, unsigned, Address)>;
+    std::function<base::coro::Task<Reply>(Address, ChangeRequest, Address)>;
 
 // Per-target evidence, including the initial reply if a later check fails.
 struct StunProbeResult {

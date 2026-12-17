@@ -1,11 +1,12 @@
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 #include "base/coroutine/coroutine.h"
 #include "p2p/core/transport_channel.h"
 #include "p2p/nat/nat_detector.h"
-#include "p2p/stun/stun_server.h"
 #include "p2p/stun/codec_internal.h"
+#include "p2p/stun/stun_server.h"
 
 #define CHECK(x)                                              \
   do {                                                        \
@@ -78,8 +79,23 @@ void Codec() {
           decoded->error->reason == "error" && !decoded->mapped &&
           decoded->error->unknown_attributes == err.error->unknown_attributes);
   }
+  // An absent CHANGE-REQUEST and an explicit zero have different semantics.
   Message request;
-  request.change = 6;
+  CHECK(Encode(request).size() == 20);
+  request.has_change = true;
+  for (auto [change, wire_value] :
+       {std::pair{ChangeRequest::None, 0x00},
+        std::pair{ChangeRequest::Port, 0x02},
+        std::pair{ChangeRequest::Ip, 0x04},
+        std::pair{ChangeRequest::IpAndPort, 0x06}}) {
+    request.change = change;
+    auto packet = Encode(request);
+    CHECK(packet.size() == 28 && packet[27] == std::byte(wire_value));
+    auto decoded = Decode(packet);
+    CHECK(decoded && decoded->has_change && decoded->change == change);
+  }
+  request.has_change = false;
+  request.change = ChangeRequest::IpAndPort;
   auto raw = Encode(request);
   std::optional<BindingError> issue;
   raw[21] = std::byte{0x55};
@@ -103,9 +119,9 @@ struct Model {
   Address a = Addr("192.0.2.1", 3478);
   Address other = Addr("192.0.2.2", 3479);
   coro::Task<Reply> operator()(Address target,
-                               unsigned change,
+                               ChangeRequest change,
                                Address source) {
-    if (change) {
+    if (change != ChangeRequest::None) {
       CHECK(peers.size() == 1 && target == a);
     }
     if (loss && target != a) {
@@ -208,9 +224,9 @@ Task NatDetectionModels() {
   };
   for (int delta : {0, 1, -1, 30}) {
     std::vector<Address> targets{a, a, b, c};
-    Probe ask = [&](Address t, unsigned change,
+    Probe ask = [&](Address t, ChangeRequest change,
                     Address from) -> coro::Task<Reply> {
-      CHECK(change == 0 && t == from);
+      CHECK(change == ChangeRequest::None && t == from);
       if (t == c) {
         co_return Reply{{}, {}, true};
       }
@@ -253,7 +269,7 @@ Task NatDetectionModels() {
   }
   // A split route must not turn two agreeing bindings into symmetric NAT.
   std::vector<Address> split{a, b, c};
-  Probe routes = [&](Address t, unsigned, Address) -> coro::Task<Reply> {
+  Probe routes = [&](Address t, ChangeRequest, Address) -> coro::Task<Reply> {
     auto r = response(40000);
     if (t == c) {
       r.message->mapped = Addr("203.0.113.9", 50001);
@@ -297,8 +313,9 @@ Task NatDetectionModels() {
   // must not retroactively turn this into evidence of APDF.
   for (bool timeout : {false, true}) {
     int ordinary = 0;
-    Probe lost = [&](Address t, unsigned change, Address) -> coro::Task<Reply> {
-      if (change) {
+    Probe lost = [&](Address t, ChangeRequest change,
+                     Address) -> coro::Task<Reply> {
+      if (change != ChangeRequest::None) {
         co_return Reply{{}, {}, true};
       }
       if (t == a && ++ordinary == 2) {
@@ -320,8 +337,9 @@ Task NatDetectionModels() {
 
   for (bool conflict : {false, true}) {
     std::vector<Address> pair{a, c};
-    Probe ask = [&](Address t, unsigned change, Address) -> coro::Task<Reply> {
-      if (conflict && t == c && change) {
+    Probe ask = [&](Address t, ChangeRequest change,
+                    Address) -> coro::Task<Reply> {
+      if (conflict && t == c && change != ChangeRequest::None) {
         co_return Reply{{}, {}, true};
       }
       auto r = response(40000);
@@ -502,8 +520,9 @@ Task Reordered(base::Executor& e) {
     }
     return true;
   });
-  auto [one, two] = co_await coro::allOf(Bind(client, target, 0, target),
-                                         Bind(client, target, 0, target));
+  auto [one, two] =
+      co_await coro::allOf(Bind(client, target, ChangeRequest::None, target),
+                           Bind(client, target, ChangeRequest::None, target));
   CHECK(one.message && two.message && one.message->id != two.message->id);
   CHECK(requests.size() == 2);
   server.reset();
@@ -550,7 +569,8 @@ Task Transactions(base::Executor& e, int count) {
     CHECK(observed == 2);
     observer.reset();
     CHECK(!service.Start({server}).ok());
-    auto unsupported = co_await Bind(client, target, 6, client->local(), 30);
+    auto unsupported = co_await Bind(client, target, ChangeRequest::IpAndPort,
+                                     client->local(), 30);
     CHECK(!unsupported.message && !unsupported.timeout && unsupported.error &&
           unsupported.error->code == ErrorCode::UnknownAttribute &&
           unsupported.error->unknown_attributes == std::vector<uint16_t>{3});
@@ -578,12 +598,13 @@ Task Transactions(base::Executor& e, int count) {
     CHECK(!cache.Lookup(client, {1}, n.detected_at - tick, ttl));
     CHECK(cache.Lookup(client, {1}, n.detected_at + ttl - tick, ttl));
     CHECK(!cache.Lookup(client, {1}, n.detected_at + ttl, ttl));
-    auto wrong = co_await Bind(client, target, 0, client->local(), 1);
+    auto wrong =
+        co_await Bind(client, target, ChangeRequest::None, client->local(), 1);
     CHECK(wrong.timeout);
     // An IPv4 socket cannot send to an IPv6 destination. A send failure
     // must not be mistaken for silence from an alternate response source.
     auto ipv6 = Addr("::1", target.port());
-    auto rejected = co_await Bind(client, ipv6, 0, ipv6, 1);
+    auto rejected = co_await Bind(client, ipv6, ChangeRequest::None, ipv6, 1);
     CHECK(!rejected.message && !rejected.timeout);
     auto start = base::Clock::Get()->Now();
     int failed = 0;
@@ -595,7 +616,8 @@ Task Transactions(base::Executor& e, int count) {
         client = Open(e, budget);
         dc = client->closed_event();
       }
-      auto reply = co_await Bind(client, target, 0, target, 20);
+      auto reply =
+          co_await Bind(client, target, ChangeRequest::None, target, 20);
       if (!reply.message || reply.message->mapped != client->local()) {
         ++failed;
       }
@@ -623,11 +645,13 @@ Task ServerOptions(base::Executor& e) {
   options.software = "libp2p-test";
   CHECK(!service.Start({{server, Addr("0.0.0.0", 1)}}, options).ok());
   CHECK(service.Start({{server, {}}}, options).ok());
-  auto r = co_await Bind(client, target, 0, target, 50);
+  auto r = co_await Bind(client, target, ChangeRequest::None, target, 50);
   CHECK(r.message && r.message->fingerprint && r.message->include_mapped &&
         r.message->origin == target && !r.message->other &&
         r.message->software == options.software);
-  auto bad = co_await Bind(client, target, 1, target, 50);
+  // Deliberately set a reserved flag to exercise the server's 400 response.
+  auto bad =
+      co_await Bind(client, target, static_cast<ChangeRequest>(1), target, 50);
   CHECK(!bad.timeout && bad.error && bad.error->code == ErrorCode::BadRequest);
   CHECK(service.stats().malformed_packets == 1);
   service.Stop();
@@ -641,7 +665,7 @@ Task ServerOptions(base::Executor& e) {
     CHECK(m && m->origin == external && m->mapped == client->local());
     return false;
   });
-  auto wrong = co_await Bind(client, target, 0, target, 3);
+  auto wrong = co_await Bind(client, target, ChangeRequest::None, target, 3);
   CHECK(wrong.timeout && service.stats().binding_requests == 3);
   receive.reset();
   service.Stop();
@@ -650,9 +674,10 @@ Task ServerOptions(base::Executor& e) {
     options.max_requests_per_ip = per_ip ? 1 : 0;
     options.max_requests_per_second = per_ip ? 0 : 1;
     CHECK(service.Start({{server, {}}}, options).ok());
-    auto first = co_await Bind(client, target, 0, target, 50);
+    auto first = co_await Bind(client, target, ChangeRequest::None, target, 50);
     CHECK(first.message);
-    auto limited = co_await Bind(client, target, 0, target, 3);
+    auto limited =
+        co_await Bind(client, target, ChangeRequest::None, target, 3);
     CHECK(limited.timeout && service.stats().rate_limited == 3 &&
           service.stats().sent_responses == 1);
     service.Stop();
@@ -660,7 +685,7 @@ Task ServerOptions(base::Executor& e) {
   options = {};
   options.max_request_bytes = 20;
   CHECK(service.Start({{server, {}}}, options).ok());
-  auto large = co_await Bind(client, target, 2, target, 3);
+  auto large = co_await Bind(client, target, ChangeRequest::Port, target, 3);
   CHECK(large.timeout && service.stats().oversized_packets == 3);
   service.Stop();
 
@@ -670,7 +695,8 @@ Task ServerOptions(base::Executor& e) {
   CHECK(blocked.ok() && service.Start({*blocked}).ok());
   auto db = (*blocked)->closed_event();
   auto unavailable = (*blocked)->local();
-  auto failed = co_await Bind(client, unavailable, 0, unavailable, 3);
+  auto failed =
+      co_await Bind(client, unavailable, ChangeRequest::None, unavailable, 3);
   CHECK(failed.timeout && service.stats().send_failures == 3);
   service.Stop();
   blocked->reset();
@@ -686,7 +712,8 @@ Task ServerOptions(base::Executor& e) {
   auto b = IO::Open(e, Addr("::1", 0), v6, budget);
   CHECK(a.ok() && b.ok() && service.Start({*a}).ok());
   auto da = (*a)->closed_event(), db6 = (*b)->closed_event();
-  auto v6reply = co_await Bind(*b, (*a)->local(), 0, (*a)->local(), 50);
+  auto v6reply =
+      co_await Bind(*b, (*a)->local(), ChangeRequest::None, (*a)->local(), 50);
   CHECK(v6reply.message && v6reply.message->mapped == (*b)->local() &&
         v6reply.message->origin == (*a)->local());
   service.Stop();
@@ -717,8 +744,10 @@ Task Rectangle(base::Executor& e) {
     auto client = Open(e, budget);
     closed_events.push_back(client->closed_event());
     for (unsigned i = 0; i < 4; ++i) {
-      for (unsigned change : {0u, 2u, 4u, 6u}) {
-        auto source = sockets[i ^ (change >> 1)]->local();
+      for (auto change : {ChangeRequest::None, ChangeRequest::Port,
+                          ChangeRequest::Ip, ChangeRequest::IpAndPort}) {
+        auto source =
+            sockets[i ^ (static_cast<unsigned>(change) >> 1)]->local();
         auto r = co_await Bind(client, sockets[i]->local(), change, source, 50);
         CHECK(r.message && r.message->origin == source &&
               r.message->other == sockets[i ^ 3]->local() &&
@@ -743,8 +772,9 @@ Task Rectangle(base::Executor& e) {
     StunServerOptions limited;
     limited.max_response_bytes = 60;
     CHECK(service.Start(configs, limited).ok());
-    auto rejected = co_await Bind(client, sockets[0]->local(), 6,
-                                  sockets[3]->local(), 50);
+    auto rejected =
+        co_await Bind(client, sockets[0]->local(), ChangeRequest::IpAndPort,
+                      sockets[3]->local(), 50);
     CHECK(!rejected.timeout && rejected.error &&
           rejected.error->code == ErrorCode::ServerError);
     CHECK(service.stats().oversized_packets == 1);

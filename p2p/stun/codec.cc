@@ -156,11 +156,11 @@ Bytes Encode(const Message& m) {
     }
     WriteError(b, *m.error);
   }
-  if (m.change || m.has_change) {
+  if (m.change != ChangeRequest::None || m.has_change) {
     Put(b, kChangeRequest);
     Put(b, 4);
     Put(b, 0);
-    Put(b, m.change);
+    Put(b, static_cast<unsigned>(m.change));
   }
   if (m.mapped) {
     if (m.include_mapped) {
@@ -238,7 +238,7 @@ static std::optional<Message> Parse(base::ConstBuffer b,
         continue;
       }
       m.has_change = true;
-      m.change = Get(b, p + 2);
+      m.change = static_cast<ChangeRequest>(Get(b, p + 2));
     } else if (t == kFingerprint) {
       if (n != 4 || pos != b.size() ||
           Fingerprint(b.first(p - 4)) != ((Get(b, p) << 16) | Get(b, p + 2))) {

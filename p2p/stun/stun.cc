@@ -7,22 +7,19 @@ namespace p2p {
 
 namespace coro = base::coro;
 
-// One Binding transaction shares this state across all attempts. The waiting
-// coroutine checks done both before and after waiting on the event.
+// One Binding transaction shares this state across all attempts.
 struct Result {
   // Store the decoded response and the local address that received it.
   Reply reply;
-  // Wake Bind on a matching reply or a receive failure.
+  // The event stays triggered after the first matching reply or receive error.
   coro::Event ready;
-  // Only the first response or receive error completes the transaction.
-  bool done = false;
 };
 
 // A CHANGE-REQUEST may select an alternate success source. Errors may also
 // come from the original request destination.
 coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        Address target,
-                       unsigned change,
+                       ChangeRequest change,
                        Address expected,
                        int ms) {
   Message req;
@@ -47,7 +44,8 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
       100,
       [result, target, expected, id = req.id](auto& d) {
         // Reject unrelated traffic before paying the cost of decoding.
-        if (result->done || (d.peer != expected && d.peer != target)) {
+        if (result->ready.triggered() ||
+            (d.peer != expected && d.peer != target)) {
           return false;
         }
         auto m = Decode(d.payload);
@@ -66,16 +64,14 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
           }
           result->reply = {std::move(m), *d.info.local_address};
         }
-        result->done = true;
         result->ready.trigger();
         return true;
       },
       [result](auto) {
         // A socket error interrupts the transaction without a timeout.
-        if (result->done) {
+        if (result->ready.triggered()) {
           return;
         }
-        result->done = true;
         result->ready.trigger();
       });
   // Reuse the encoded request and ID across retries so a delayed response
@@ -86,7 +82,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
       co_return Reply{};
     }
     // A reply or receive error can arrive before send completion.
-    if (result->done) {
+    if (result->ready.triggered()) {
       co_return result->reply;
     }
     // Start the response timer only after the send completes.
@@ -94,7 +90,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
     co_await coro::anyOf(
         result->ready.get(),
         io->executor().WaitFor(base::TimeDelta::FromMilliseconds(ms << i)));
-    if (result->done) {
+    if (result->ready.triggered()) {
       co_return result->reply;
     }
   }

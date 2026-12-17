@@ -148,22 +148,22 @@ struct ServerRun {
       return true;
     }
     switch (m->change) {
-      case 0:
+      case ChangeRequest::None:
         ++stats->binding_requests;
         break;
-      case 2:
+      case ChangeRequest::Port:
         ++stats->change_port_requests;
         break;
-      case 4:
+      case ChangeRequest::Ip:
         ++stats->change_ip_requests;
         break;
-      case 6:
+      case ChangeRequest::IpAndPort:
         ++stats->change_both_requests;
         break;
     }
     // XOR selects the source relative to the request destination. OTHER
     // always names the opposite corner, regardless of the selected source.
-    auto out = i ^ (m->change >> 1);
+    auto out = i ^ (static_cast<unsigned>(m->change) >> 1);
     reply.type = MessageType::BindingSuccess;
     reply.include_mapped = true;
     reply.origin = configs[out].advertised;

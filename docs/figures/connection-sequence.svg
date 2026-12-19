@@ -17,7 +17,7 @@
   <text x="1060" y="108" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">Remote peer</text>
   <path d="M1060 130 V650" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6"/>
   <path d="M135 174 H457" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
-  <text x="297.5" y="164" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Connect(peer)</text>
+  <text x="297.5" y="164" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Connect()</text>
   <path d="M460 218 H782" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
   <text x="622.5" y="208" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Connect(peer)</text>
   <path d="M785 262 H1057" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
@@ -29,7 +29,7 @@
   <path d="M460 394 H138" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
   <text x="297.5" y="384" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">on_connected</text>
   <path d="M135 438 H457" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
-  <text x="297.5" y="428" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Send(peer, …)</text>
+  <text x="297.5" y="428" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Send(data, cb)</text>
   <path d="M460 482 H1057" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
   <text x="760" y="472" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">TransportChannel   /   UDP</text>
   <path d="M1060 526 H463" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>

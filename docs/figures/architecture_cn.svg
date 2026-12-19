@@ -16,8 +16,8 @@
   <text x="305" y="342" text-anchor="middle" font-size="24" font-weight="700" fill="#057368">Agent</text>
   <text x="305" y="372" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">管理建连事务，交付已验证的通道</text>
   <rect x="626" y="305" width="538" height="88" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
-  <text x="895" y="342" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">peers_</text>
-  <text x="895" y="372" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">按 PeerId 保存建连状态和通道</text>
+  <text x="895" y="342" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">remote_  ·  phase_</text>
+  <text x="895" y="372" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">绑定一个远端，维护当前连接状态</text>
   <path d="M305 393 V423" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
   <path d="M895 393 V423" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
   <rect x="36" y="426" width="538" height="84" rx="13" fill="#e7f7f3" stroke="#057368" stroke-width="1.6"/>
@@ -25,7 +25,7 @@
   <text x="305" y="491" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">DirectConnector  ·  PunchConnector</text>
   <rect x="626" y="426" width="538" height="84" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
   <text x="895" y="461" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">TransportChannel</text>
-  <text x="895" y="491" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">每个已连接的远端一条通道</text>
-  <text x="600" y="551" text-anchor="middle" font-size="22" font-weight="400" fill="#435873">应用负责信令传输与身份认证。PeerConn 接管通道并按 PeerId 收发数据。</text>
+  <text x="895" y="491" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">当前已验证的一条路径</text>
+  <text x="600" y="551" text-anchor="middle" font-size="22" font-weight="400" fill="#435873">应用负责信令传输与身份认证。每个 PeerConn 负责一个远端参与者的连接。</text>
   </g>
 </svg>

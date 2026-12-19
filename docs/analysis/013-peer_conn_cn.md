@@ -1,231 +1,170 @@
-# 013 PeerConn 如何按 PeerId 管理多条连接
+# 013 PeerConn 如何管理与一个参与者的连接
 
-上篇 [012 Agent 调度](012-agent_cn.md) · [源码学习目录](README.md)
+上篇 [012 Agent](012-agent_cn.md) · [源码学习目录](README.md)
 
-> **本篇先看什么**　先按 PeerId 跟踪一条连接从登记到断开，再加入重连和多个对端。比较单条通道关闭与节点整体停止的等待范围。
+## 1. A 同时和 B、C 通信，需要几个 PeerConn？
 
-同一个 PeerId 断开又重连，旧的发送任务会把数据交给新通道吗？从 [双端示例](../../examples/peer_conn/main.cc) 进入 [PeerConn](../../p2p/peer_conn.h)，跟踪一条记录从登记、交付到删除的过程。
+在 A 这一端，应用创建两个实例。第一个绑定 B，第二个绑定 C。每个实例持有自己的 Agent 和信令入口，建连成功后各自持有一条通道。谁在房间里、用户退出时删除哪个实例、断线后何时重试，都由应用决定。
 
-## 1. 一个 PeerConn 如何管理多个对端？
+![单个 PeerConn 的组成](../figures/architecture_cn.svg)
 
-![PeerConn 与 Agent 的关系](../figures/architecture_cn.svg)
+先从[双端示例](../../examples/peer_conn/main.cc)看 A 和 B。下面只摘出两端创建对象的部分。注意这里的 `alice` 和 `bob` 分别出现了两次。
 
-一个本地节点在所属执行器上创建一个 `PeerConn`。它持有一个 Agent、按 PeerId 查询的 `peers_` 和底层关闭事件集合。连接建立后，应用取得 `ConnectionInfo`，通道留在表内。需要直接接管通道的调用方式见 [012](012-agent_cn.md)。
-
-### 1.1 一条记录如何从 Connecting 走到 Closing？
-
-```mermaid
-stateDiagram-v2
-  [*] --> Connecting: on_traversal_started
-  Connecting --> Connected: 保存通道
-  Connecting --> Closing: 取消连接
-  Connecting --> [*]: Failed
-  Connected --> Closing: 本地断开、接收错误或停止
-  Closing --> [*]: Failed 或 DrainChannel
+```cpp
+coro::Task<void> Run(base::Executor& executor, int& result) {
+  // ... 准备回环地址、双方身份和配置。
+  // A 的本地身份来自 config，最后一个参数指定它要联系谁。
+  config.local_peer_id = alice;
+  auto a = PeerConn::Create(config, executor, bob);
+  // B 在另一端创建方向相反的连接。
+  config.local_peer_id = bob;
+  auto b = PeerConn::Create(config, executor, alice);
+  // ... 配置各自的信令和回调，启动后由 A 发起连接。
+}
 ```
 
-`Connect` 返回 `Status`。同一 PeerId 的记录在 Connecting、Connected、Closing 任一状态下都会阻止重复发起。`Channel` 要求处于 Connected 且整个节点没有停止，`IsConnected` 和发送都经过这个判断。`ConnectionCount` 仅计入已连接记录，停止中直接返回 0。
+如果 A 还要联系 C，应用沿用 A 的本地身份，另建一个绑定 C 的实例。A 到 B 的实例在重连时也只能联系 B。[Create](../../p2p/peer_conn.cc#L40-L51) 会拒绝空远端身份和本地身份，调用者需要检查返回的指针。
 
-## 2. 主动连接与入站连接共用一张对端表
+每个实例的监听缓存和统计独立。如果多个实例需要复用 NAT 检测结果，应用可以在创建时传入同一个已启动的外部 `NatCollector`，并在所有使用者停止后再停止它。
 
-[peer_conn.cc · L60–113](../../p2p/peer_conn.cc#L60-L113)
+## 2. 为什么 Connect 不再传 PeerId？
+
+A 创建实例时就把 B 的身份保存在 `remote_` 中。启动前调用 `SetCallbacks` 并设置认证信令发送器。应用收到 B 发来的信令后，按认证来源交给 A 到 B 的实例。如果误投给 A 到 C 的实例，[ReceiveFrame 和 Receive](../../p2p/signalling/signalling.cc#L74-L100) 会在分发之前拒绝不匹配的来源。
+
+[PeerConn::Connect](../../p2p/peer_conn.cc#L254-L260)
+
+```cpp
+base::Status PeerConn::Connect(const ConnectOptions& options) {
+  // 尚未启动、已经停机或上一次连接仍在处理时，同步拒绝。
+  if (!started_ || stopping_ || phase_ != Phase::Idle) {
+    return base::FailedPreconditionError(
+        "not running or connection already active");
+  }
+  // 由实例补上创建时绑定的远端身份。成功只代表受理。
+  return agent_->Connect(remote_, options).status();
+}
+```
+
+B 没有主动调用 `Connect()`，它如何知道建连开始了？[Start](../../p2p/peer_conn.cc#L63-L118) 给 Agent 安装了回调。B 先核对身份和候选授权，再由 `on_incoming` 决定是否接受。未设置入站许可时默认拒绝。只要任务获准，主动方和被动方都会收到同一种事务通知。
 
 ```cpp
 base::Status PeerConn::Start() {
-  // ...
-  auto weak = weak_from_this();
-  p2p::Callbacks cb;
-  // ...
-  // 主动连接和获准的入站连接都走这个入口，二者使用相同的对端表。
+  // ... 检查生命周期，安装授权和 NAT 回调。
   cb.on_traversal_started = [weak](PeerId id, TransactionId tx) {
-    // Agent 只保存弱引用。回调期间临时取得强引用，
-    // 避免 PeerConn 和 Agent 互相保活。
-    if (auto self = weak.lock()) {
-      // 首次登记时以本地事务号创建 Connecting 记录。
-      // 已有记录不会被重复通知覆盖。
-      self->peers_.try_emplace(id, tx);
+    // 确认对象仍在，且事务属于本实例绑定的参与者。
+    if (auto self = weak.lock(); self && id == self->remote_) {
+      // 双方同时发起时，取消操作仍然使用这个本地事务号。
+      self->transaction_ = tx;
+      // 每次重连创建新事件，避免上一次断开的等待者等到下一次。
+      self->done_ = std::make_shared<coro::Event>();
+      self->phase_ = Phase::Connecting;
     }
   };
-  // 失败通知只带事务号。Failed 据此查找尚未持有通道的记录，再通知应用。
-  cb.on_failed = [weak](TransactionId tx, FailureReason reason) {
-    if (auto self = weak.lock()) {
-      self->Failed(tx, reason);
-    }
-  };
-  // 成功结果拥有唯一通道句柄，必须移动到 Connected 中，
-  // 才能由对端表接管。
-  cb.on_traversal_succeeded = [weak](TraversalResult result) {
-    if (auto self = weak.lock()) {
-      self->Connected(std::move(result));
-    }
-  };
-  // 这些适配回调必须在启动前安装。启动失败时 started_ 保持为假。
-  agent_->SetCallbacks(std::move(cb));
-  auto status = agent_->Start();
-  started_ = status.ok();
-  return status;
+  // ... 安装成功与失败回调并启动 Agent。
 }
 ```
 
-[Start](../../p2p/peer_conn.cc#L60-L93) 将应用回调适配到底层 Agent。`allow_candidate` 必须存在，入站还要由 `on_incoming` 接受。主动和被动事务都由 `on_traversal_started` 登记。回调捕获弱引用，避免 PeerConn 经 Agent 的回调再次强持有自己。
+## 3. A 在 on_connected 里面能立即发包吗？
 
-## 3. on_connected 返回后，为什么要重新查表？
-
-[peer_conn.cc · L139–189](../../p2p/peer_conn.cc#L139-L189)
+可以。[Connected](../../p2p/peer_conn.cc#L136-L189) 先核对远端身份和本地事务号。若应用已请求取消或停机，就释放刚收到的通道并报告失败。正常情况下按以下顺序交付。
 
 ```cpp
 void PeerConn::Connected(TraversalResult result) {
-  auto id = result.remote_peer;
-  auto& peer = peers_.at(id);
-  // ...
-  // 在进入应用回调前，先把通道所有权交给对应的表项。
-  peer.channel = std::move(result.channel);
-  peer.phase = Phase::Connected;
-  ConnectionInfo info{id,
-                      result.transaction_id,
-                      peer.channel->id(),
-                      result.local_address,
-                      result.remote_address,
-                      result.local_nat_type,
-                      result.remote_nat_type,
-                      result.connection_method,
-                      result.punch_duration};
-  // 进入这里时已经保存通道并标为 Connected，
-  // 应用在回调内就可以发送或断开。
+  // ... 保存 Socket 关闭事件并核对本次结果。
+  // 把通道移到当前实例。此后 IsConnected() 才返回 true。
+  channel_ = std::move(result.channel);
+  phase_ = Phase::Connected;
+  // ... 用实际地址、通道编号等构造 ConnectionInfo。
   if (callbacks_.on_connected) {
     callbacks_.on_connected(info);
   }
-
-  // 回调可能同步关闭连接。重新查表，不继续使用回调前保存的表项引用。
-  auto* channel = Channel(id);
-  // 同一 PeerId 可能已经重连。核对 ChannelId，
-  // 防止把旧回调装到新通道上。
+  // 应用可能在回调里直接请求断开，所以回来后必须重新检查。
+  auto* channel = Channel();
   if (!channel || channel->id() != info.channel_id) {
     return;
   }
-  auto weak = weak_from_this();
-  // 启动接收时可能立即回放早到数据，因此此时连接信息和应用回调必须已就绪。
-  auto status = channel->StartReceive(
-      [weak, id](base::ReceiveBatch batch) {
-        // 仅在节点仍存在且对端仍处于 Connected 时交给业务。
-        // batch 的数据只在回调内借用。
-        if (auto self = weak.lock();
-            self && self->Channel(id) && self->callbacks_.on_receive) {
-          self->callbacks_.on_receive(id, batch);
-        }
-      },
-      // 已经启动的接收发生错误时，统一进入关闭流程，等待通道资源排空。
-      [weak, id](base::Status) {
-        if (auto self = weak.lock()) {
-          self->Close(id, DisconnectReason::ReceiveError);
-        }
-      });
-  // 连启动接收都失败时也要关闭，避免表中留下无法接收的已连接记录。
-  if (!status.ok()) {
-    Close(id, DisconnectReason::ReceiveError);
-  }
+  // ... 调用 StartReceive，交付握手期间缓存的早到业务包。
 }
 ```
 
-[Connected](../../p2p/peer_conn.cc#L139-L163) 先记录底层关闭事件。若此时已停止或对端正在关闭，释放迟到的通道并走失败路径。正常情况下先保存通道并设置 Connected，再通知应用。应用可能在回调里立即断开，所以必须重新查询并比较 ChannelId。`StartReceive` 还可能同步交付确认阶段暂存的数据。
+这里的顺序让应用有机会先初始化接收状态。否则 `StartReceive` 一旦同步交付缓存数据，应用就可能在得知连接成功前先收到业务包。直接接管通道的另一种用法见 [012 Agent](012-agent_cn.md)。
 
-## 4. 断开再重连，旧发送任务会用哪条通道？
+## 4. A 断开又重连，旧发送任务会发到新通道吗？
 
-[peer_conn.cc · L321–332](../../p2p/peer_conn.cc#L321-L332)
+假设 A 通过通道 C1 创建一个发送任务，暂时不等待它。接着 A 断开与 B 的连接，重连得到 C2。最后才执行旧任务。虽然远端都是 B，旧任务仍绑定 C1。
+
+[PeerConn::async_send_batch](../../p2p/peer_conn.cc#L300-L310)
 
 ```cpp
 coro::Task<base::SendBatchResult> PeerConn::async_send_batch(
-    PeerId id,
     std::span<const base::ConstBuffer> buffers) {
-  // 这是返回 Task 的普通函数。调用此函数时就查表，
-  // 尚未等到调用者 co_await。
-  auto* channel = Channel(id);
+  // 在调用时就确定通道。这个函数自身没有 co_await。
+  auto* channel = Channel();
   if (!channel) {
-    // 此刻没有可用通道就生成失败任务。后来即使重连，这次操作也不会自动重试。
     return RejectSend();
   }
-  // 复制的是缓冲区描述符。载荷字节仍由调用者保活，直至异步发送完成。
+  // 复制缓冲区描述符。应用仍需保留实际载荷直到任务完成。
   std::vector<base::ConstBuffer> copy(buffers.begin(), buffers.end());
-  // Packets 用当前通道的本地和远端地址构造数据报，
-  // 描述符引用 copy 中的元素。
   auto packets = Packets(*channel, copy);
-  // 先向当前通道取得发送任务。稍后执行任务时无需再次按 PeerId 查找通道。
+  // 先向 C1 取得操作，再把操作和描述符一起交给协程。
   auto task = channel->async_send_batch(packets);
-  // 两个向量一起移入 SendPackets 的协程帧，
-  // 让数据报和缓冲区描述符跨挂起点存活。
   return SendPackets(std::move(task), std::move(packets), std::move(copy));
 }
 ```
 
-假设创建发送任务时 Peer B 使用通道 C1，随后 B 断开并用 C2 重连，最后才等待旧任务。创建任务时已经查询 C1 并取得该通道的异步操作。`SendPackets` 只等待原操作，没有再次按 PeerId 查询。描述符复制进协程帧，应用仍需保证它们指向的有效载荷在发送结束前可用。
+[SendPackets](../../p2p/peer_conn.cc#L285-L293) 只等待已经创建的操作。C1 关闭后再启动旧任务会收到失败结果，C2 不会接手这批数据。
 
-同步提交的 `Send` 包装 `SendBatch`，每个缓冲区对应一个数据报。[Packets](../../p2p/peer_conn.cc#L14-L25) 从通道补出目的地址和本地源 IP。发送被受理和异步发送完成分两个时刻观察。
+## 5. 退出房间和临时断线有什么区别？
 
-## 5. 从断开一个对端到停止整个节点
+如果只是临时断开与 B 的连接，等待 `async_disconnect()` 即可。A 到 C 的实例继续运行。下次联系 B，仍可在原实例上调用 `Connect()`。
 
-[peer_conn.cc · L204–238](../../p2p/peer_conn.cc#L204-L238)
+[PeerConn::Close](../../p2p/peer_conn.cc#L203-L216)
 
 ```cpp
-std::shared_ptr<coro::Event> PeerConn::Close(PeerId id,
-                                             DisconnectReason reason) {
-  auto it = peers_.find(id);
-  // 对端已经移除时没有需要等待的工作。外层 Wait 会直接完成。
-  if (it == peers_.end()) {
-    return {};
+std::shared_ptr<coro::Event> PeerConn::Close(DisconnectReason reason) {
+  // Idle 没有待处理的任务。Closing 复用当前这次断开的完成事件。
+  if (phase_ == Phase::Idle || phase_ == Phase::Closing) {
+    return done_;
   }
-  auto& peer = it->second;
-  // 先复制完成事件。后面的 Cancel 可能同步触发 Failed 并删除这条记录。
-  auto done = peer.done;
-  // 第二个关闭请求复用原等待事件，不重复触发取消或通道关闭。
-  if (peer.phase == Phase::Closing) {
-    return done;
-  }
-  // 先标记 Closing，后续 Channel 查询立即失败，
-  // 避免关闭期间继续提交新发送。
-  peer.phase = Phase::Closing;
-  if (peer.channel) {
-    // 已交付通道先停收，再异步等待关闭。
-    // DrainChannel 持有 self 到回调和通知结束。
-    peer.channel->StopReceive();
-    executor_.Spawn(&DrainChannel, shared_from_this(), id, reason);
+  auto done = done_;
+  phase_ = Phase::Closing;
+  if (channel_) {
+    // 已连通，先停收，再等已受理的发送及回调结束。
+    channel_->StopReceive();
+    executor_.Spawn(&DrainChannel, shared_from_this(), reason);
   } else {
-    // 还在建连，只有事务可以取消。调用后不再访问 peer 引用。
-    agent_->Cancel(peer.transaction);
+    // 仍在建连，取消本地事务，最终报告 on_connect_failed。
+    agent_->Cancel(transaction_);
   }
   return done;
 }
+```
 
+已连接的实例由 [DrainChannel](../../p2p/peer_conn.cc#L191-L201) 释放通道，回到 Idle 并通知 `on_disconnected`。本地 UDP 关闭不会自动通知远端。
+
+如果确定不再使用这个实例，应用应在所属执行器上等待 `async_stop()`。它是终态，同一个对象不能再次启动。
+
+[PeerConn::Drain](../../p2p/peer_conn.cc#L218-L228)
+
+```cpp
 coro::Task<void> PeerConn::Drain(std::shared_ptr<PeerConn> self) {
-  // 先让 Agent 排空建连任务、退役监听器，
-  // 已交付通道仍在 peers_ 中。
+  // 先停本实例的 Agent，结束未完成的建连和内部监听。
   co_await self->agent_->async_stop();
-  // 一次只取一个 PeerId。挂起期间回调可能改动表，恢复后需要重新查找。
-  while (!self->peers_.empty()) {
-    auto done =
-        self->Close(self->peers_.begin()->first, DisconnectReason::Stopped);
-    // 等待该记录完成移除和通知。这里只等通道，不等它与其他对端共用的端口。
+  // 已交付的通道由 PeerConn 持有，仍要单独等待它排空。
+  if (auto done = self->Close(DisconnectReason::Stopped)) {
     co_await *done;
   }
-  // 全部通道释放后再等底层关闭，避免第一个共享端口挡住后续通道的关闭。
+  // 历次重连可能留下尚未完成的底层关闭事件。
   for (auto& event : self->socket_events_) {
     co_await *event;
   }
   self->socket_events_.clear();
-  // 所有并发调用 async_stop 的等待者都通过同一个事件恢复。
   self->stopped_.trigger();
 }
 ```
 
-`async_disconnect` 调用时就进入 `Close`，返回的任务负责等待。连接中会取消事务，已有通道则先停止接收再异步关闭，重复关闭共享 `done`。`Failed` 和 `DrainChannel` 都先移除表项，再通知应用，最后触发原记录的完成事件。
+[测试](../../tests/peer_conn.cc)中可以跟踪三个现象：投错实例的信令被拒绝，旧任务无法跨重连发送，停止到 A 的实例后到 B 的实例仍连通。测试中的参与者数组由调用者维护。
 
-`async_stop` 返回持有自身的任务。等待时首次进入 `Stop` 启动 Drain，后续等待者共享 `stopped_`。先停 Agent、逐个关闭剩余对端，再等全部底层端口关闭。即使任务已经完成，保留任务对象仍可能延长 PeerConn 的寿命。
+同一参与者未来如何使用多条通道，见 [ChannelManager 设计提案](../channel_manager_design.md)。当前代码只持有一条通道。
 
-## 6. 用测试核对重连和对象释放的顺序
-
-在 [tests/peer_conn.cc](../../tests/peer_conn.cc#L108-L197) 中依次定位暂缓首个应答、重连后启动旧发送任务和释放停止任务三个场景。断点放在 `Channel`、`DrainChannel`、`Stop`，分别观察通道 ID、表项擦除和最后一个强引用的释放。
-
----
-
-**读完自测**　旧发送任务在重连后才启动，会使用哪条通道？
-
-上篇 [012 Agent 调度](012-agent_cn.md) · [源码学习目录](README.md)
+上篇 [012 Agent](012-agent_cn.md) · [源码学习目录](README.md)

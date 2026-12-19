@@ -1,6 +1,6 @@
 # M3 接入与验证
 
-M3 在共享 UDP 上完成候选协商、双向验证和通道交付。按 PeerId 管理多条连接时，链接 `P2P::p2p` 并参考 [PeerConn 示例](../examples/peer_conn/main.cc)。要独立持有通道时，链接 `P2P::agent` 并参考 [Agent 示例](../examples/p2p_punch/main.cc)。两者都可包含 `<p2p.h>`。
+M3 在共享 UDP 上完成候选协商、双向验证和通道交付。每个远端使用独立连接实例时，链接 `P2P::p2p` 并参考 [PeerConn 示例](../examples/peer_conn/main.cc)。要独立持有通道时，链接 `P2P::agent` 并参考 [Agent 示例](../examples/p2p_punch/main.cc)。两者都可包含 `<p2p.h>`。
 
 完整路线见 [源码学习目录](analysis/README.md)。如果只需接入应用，可直接看 [013 PeerConn](analysis/013-peer_conn_cn.md)。
 
@@ -21,7 +21,7 @@ M3 在共享 UDP 上完成候选协商、双向验证和通道交付。按 PeerI
 | 010 | [主动打洞、响应与直连](analysis/010-punch_branches_cn.md) | 跟踪探测组、回复组、监听池和最终确认。 | [框架](analysis/figures/010-punch_branches-architecture.svg) · [任务组生命周期](analysis/figures/010-punch_branches.svg) |
 | 011 | [通道交付、取消与资源排空](analysis/011-traversal_lifecycle_cn.md) | 用 LostConfirm 和 CancelPublish 追踪早到包、一次终态和停机顺序。 | [框架](analysis/figures/011-traversal_lifecycle-architecture.svg) · [发布与回滚](analysis/figures/011-traversal_lifecycle.svg) |
 | 012 | [从 Agent::Connect 到双端收发](analysis/012-agent_cn.md) | 从示例追踪连接受理、状态回调和通道所有权。 | [框架](analysis/figures/012-agent-architecture.svg) · [控制与数据通路](analysis/figures/012-agent.svg) |
-| 013 | [PeerConn 与多对端管理](analysis/013-peer_conn_cn.md) | 区分连接、重连、断开和整机停机。 | [节点架构](figures/architecture_cn.svg) |
+| 013 | [PeerConn 与单个远端的连接](analysis/013-peer_conn_cn.md) | 区分连接、重连、断开和实例停止。 | [节点架构](figures/architecture_cn.svg) |
 
 ## 用故障场景串读 M3
 

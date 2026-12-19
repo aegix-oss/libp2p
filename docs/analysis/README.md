@@ -43,7 +43,7 @@
 |---|---|
 | [011 通道交付](011-traversal_lifecycle_cn.md) | 交付或回滚，随后排空资源 |
 | [012 Agent 调度](012-agent_cn.md) | 把一次事务接到应用回调 |
-| [013 PeerConn](013-peer_conn_cn.md) | 管理多对端连接与重连 |
+| [013 PeerConn](013-peer_conn_cn.md) | 单个远端的连接、断开与重连 |
 
 ## 第二遍，跟踪一次真实调用
 
@@ -61,4 +61,4 @@
 
 要看打洞分支，换到 [Case::Cone](../../tests/m3.cc#L337-L356)，从 [RunPunch](../../p2p/agent/traversal_flow.cc#L237-L254) 进入 [PunchClient::Attempt](../../p2p/punch/punch_client.cc#L9-L67)。后台 NAT 检测可以与连接并行，已有快照时直接读取，没有快照时也可以用 Unknown 协商。
 
-最后回到 [PeerConn::Connected](../../p2p/peer_conn.cc#L139-L189)，比较应用直接接管通道和按 PeerId 收发时各自由谁负责关闭。
+最后回到 [PeerConn::Connected](../../p2p/peer_conn.cc#L136-L189)，比较应用直接接管通道和通过绑定的 PeerConn 收发时各自由谁负责关闭。

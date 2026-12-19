@@ -13,9 +13,9 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   Config config;
   config.local_ips = {ip};
   config.local_peer_id = alice;
-  auto a = PeerConn::Create(config, executor);
+  auto a = PeerConn::Create(config, executor, bob);
   config.local_peer_id = bob;
-  auto b = PeerConn::Create(config, executor);
+  auto b = PeerConn::Create(config, executor, alice);
 
   // In production, obtain the sender identity from the authenticated transport.
   auto link = [ip](PeerConn& local, PeerId from, PeerConn& remote, PeerId to,
@@ -35,8 +35,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   coro::Event received;
   const std::byte value{42};
   PeerConn::Callbacks sender, receiver;
-  sender.on_connected = [&](const ConnectionInfo& info) {
-    auto status = a->Send(info.remote_peer, {&value, 1}, [](base::Status sent) {
+  sender.on_connected = [&](const ConnectionInfo&) {
+    auto status = a->Send({&value, 1}, [](base::Status sent) {
       if (!sent.ok()) {
         std::cerr << sent.ToString() << "\n";
       }
@@ -54,8 +54,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
       }
     }
   };
-  if (link(*a, alice, *b, bob, std::move(sender)) &&
-      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect(bob).ok()) {
+  if (a && b && link(*a, alice, *b, bob, std::move(sender)) &&
+      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect().ok()) {
     co_await coro::anyOf(
         received.get(),
         executor.WaitFor(base::TimeDelta::FromMilliseconds(6000)));

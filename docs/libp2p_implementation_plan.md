@@ -7,10 +7,12 @@
 | 顺序 | 工作 | 验收条件 |
 | --- | --- | --- |
 | 1 | Agent 在任务登记后提供可选的本地事务通知 | 覆盖主动、被动建连，角色切换只登记一次，旧调用者仍可编译 |
-| 2 | 增加 p2p/peer_conn.h、.cc 和 P2P::p2p，组合 Agent 与对端表 | 一个实例管理多个 PeerId，授权、信令、NAT 与统计复用已有模块 |
+| 2 | 增加 p2p/peer_conn.h、.cc 和 P2P::p2p，绑定单个远端并持有 Agent | 一个实例只接受绑定的 PeerId，应用管理多个实例，授权、信令、NAT 与统计复用已有模块 |
 | 3 | 接管成功通道，封装单包、批量发送和接收 | 先报告连接再交付数据，按对端隔离，拒绝重复连接和无连接发送 |
-| 4 | 实现取消、关闭和统一停止 | 主被动任务均可取消，关闭后可重连，关闭单个对端不阻塞其他对端，整体停止后无回调 |
+| 4 | 实现取消、关闭和统一停止 | 主被动任务均可取消，关闭后可重连，关闭单个对端不阻塞其他对端，实例停止后无回调 |
 | 5 | 增加示例、独立头文件编译及回归测试，同步中英文 README | 示例仅持有 PeerConn，Debug 构建与 CTest 全量通过 |
+
+多路径管理另见 [ChannelManager 设计提案](channel_manager_design.md)，本阶段不实现。
 
 实施记录见 [应用入口](../p2p/peer_conn.h)、[运行示例](../examples/peer_conn/main.cc) 和 [多对端测试](../tests/peer_conn.cc)。使用 `cmake --build build --config Debug` 和 `ctest --test-dir build -C Debug --output-on-failure` 复验。测试使用本地回环与本地 STUN，公网 NAT 环境另行验证。
 

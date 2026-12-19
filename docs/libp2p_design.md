@@ -2,33 +2,51 @@
 
 ## 应用入口与总体架构
 
-应用持有一个 `PeerConn`，代表一个本地节点，按远端 `PeerId` 管理多条连接。使用 `p2p/peer_conn.h`，链接 `P2P::p2p`。下文涉及应用接管 `TraversalResult::channel` 的内容适用于直接使用 `P2P::agent` 的底层调用者。
+一个 `PeerConn` 表示与一个固定远端参与者的逻辑连接。使用 `p2p/peer_conn.h`，链接 `P2P::p2p`。例如 A 与 B、C 通信，应用分别创建到 B 和 C 的两个实例。用户列表、实例去重、认证信令分发和重连策略由应用决定。库不提供用户管理器。
 
 ```text
-应用 ── PeerConn ── Agent ── NatCollector / Direct / Punch / Signalling
-         │                    ↑                              ↕
-         └── PeerId → Peer    建连结果                  应用的认证信令
-                       └── TransportChannel → SharedUdpSocket
+应用 A
+ ├─ PeerConn(B) ── 自己的 Agent 和信令入口
+ │              └─ 到 B 的 TransportChannel
+ └─ PeerConn(C) ── 自己的 Agent 和信令入口
+                └─ 到 C 的 TransportChannel
 ```
 
-| 责任 | 直接使用 Agent | 使用 PeerConn |
-| --- | --- | --- |
-| 信令和授权 | 应用提供发送、认证、接收入口和授权规则 | 沿用 signalling()，按 PeerId 审批入站与候选地址 |
-| 建连与取消 | 应用关联本地事务号和对端 | Connect / async_disconnect 按 PeerId 操作 |
-| 数据面 | 应用接管通道、订阅接收、填入路径 | 内部持有通道，按 PeerId 收发，on_connected 仅交付连接信息 |
-| 退出 | 应用协调任务、通道及共享套接字 | 统一等待 async_stop |
+### SDK 接入与迁移
+
+| 之前 | 现在 |
+|---|---|
+| `Create(config, executor)` | `PeerConn::Create(config, executor, remote)`，可在第四个参数传外部 NatCollector |
+| `Connect(peer, options)` | `Connect(options)`，使用创建时绑定的身份 |
+| `Send(peer, data, cb)` | `Send(data, cb)`，批量发送同样移除首个 PeerId |
+| `IsConnected(peer)` 和 `ConnectionCount()` | `IsConnected()` 查询本实例，应用按需统计 |
+| `async_disconnect(peer)` | `async_disconnect()` 关闭本次连接，允许重连同一个远端 |
+| 节点整体停止 | 对每个实例等待 `async_stop()`，之后才能销毁执行器 |
 
 ### 所有权与事件顺序
 
-每个实例组合一个 Agent 和一张对端表。所有调用、回调及销毁都在同一执行器上。复用 Config、ConnectOptions、Statistics 和可选的外部 NatCollector。外部采集器由调用者管理。沿用 Agent 的 NAT 策略、双端同时发起时的仲裁及信令协议。
+1. `Config::local_peer_id` 是本地身份，`remote` 是远端身份。远端为空或等于本地时创建返回空指针。所有操作和回调均在所属执行器执行。每个实例独立创建 Agent，监听缓存、预算和统计按实例隔离。若共用外部 NatCollector，调用者负责启动和最终停止它。
+2. 应用配置回调和信令发送器后调用 `Start()`。按经过认证的来源把入站信令交给对应实例。实例校验对端身份，再执行候选地址授权和入站许可，默认拒绝入站。
+3. 主动或被动事务获准后，保存本地事务号并进入 Connecting。重复发起同步拒绝，双端同时发起沿用 Agent 的角色仲裁。失败时回到 Idle，向应用报告失败。
+4. 成功后保存通道，进入 Connected，先通知 `on_connected`，再订阅接收并交付早到包。每个缓冲区对应一个 UDP 包，发送完成前保留载荷，接收视图仅在回调内有效。
+5. `async_disconnect()` 取消建连或排空已连接通道。并发断开等待同一代事件。UDP 本地关闭不会自动通知对端。`async_stop()` 终止本实例并等待其底层关闭事件，其他实例可继续通信。
 
-1. 配置 SetCallbacks 和 signalling() 后 Start。必须提供候选授权，未配置入站许可时拒绝入站。信令接收使用认证传输提供的对端身份。
-2. Agent 接纳主动或被动任务后，通过 on_traversal_started 登记本地事务号和 Connecting。每个 PeerId 最多一条记录。同步拒绝直接返回状态，异步失败移除记录后触发 on_connect_failed。角色切换沿用本地事务号。
-3. 成功后保存通道，进入 Connected，先通知 on_connected，再订阅接收并交付早到包。Send、SendBatch 和 async_send_batch 自动填入路径，每个缓冲区对应一个 UDP 包。发送完成前保留载荷，接收视图仅在回调内有效。
-4. async_disconnect 将记录标为 Closing。建连中取消事务，已连接则停止接收、排空通道并触发一次 on_disconnected。重复关闭等待同一次完成。单条连接关闭不等待共享套接字。接收错误也走通道关闭流程。UDP 本地关闭不会通知另一端，远端离线判断和重连由应用决定。
-5. async_stop 停止接纳和发送，排空 Agent 和所有通道，最后等待共享套接字释放。完成后无回调。停止为终态。
+### 多通道管理（后续设计，当前阶段不实现）
 
-**修订日期** 2026-12-17 · **设计基线** v3.3 · **代码基线** `6929df7` + M3 工作区
+当前每个 PeerConn 直接持有至多一条 TransportChannel。后续计划在同一参与者内部引入以下结构。
+
+```text
+PeerConn
+ └── ChannelManager
+      ├── ChannelSelector       通道选择策略
+      ├── ChannelMonitor        通道质量监测
+      ├── TransportChannel      传输通道
+      └── TransportChannel      传输通道
+```
+
+ChannelMonitor 提供质量快照，ChannelSelector 给出选路建议，ChannelManager 负责执行切换和回收通道。详见 [ChannelManager 设计提案](channel_manager_design.md)。下文涉及应用接管 `TraversalResult::channel` 的内容适用于直接使用 `P2P::agent` 的底层调用者。
+
+**修订日期** 2026-12-19
 
 **M3 已完成本机双端闭环。** 两个 Agent 通过外部信令协商候选，验证 UDP 路径后移交通道。真实 NAT、跨主机与跨平台验收仍待完成。详见 [M3 接入与验证](m3_implementation.md)。
 
@@ -84,7 +102,7 @@ libp2p 是一个独立的 **NAT 穿透与 UDP 路径建立库**。给定已知 P
 
 ### 2.1 穿透成功后得到什么
 
-**应用通过 `PeerConn::Callbacks::on_connected` 收到 `ConnectionInfo`，随后可以直接按 `PeerId` 收发。** 其中记录事务号、通道号、实际地址、两端 NAT 类型、连接方法和耗时。底层 `Agent` 通过 `on_traversal_succeeded` 交付 `TraversalResult`，由 `PeerConn` 接管独占通道。以下详细描述底层交付契约。
+**应用通过 `PeerConn::Callbacks::on_connected` 收到 `ConnectionInfo`，随后可以直接通过该实例收发。** 其中记录事务号、通道号、实际地址、两端 NAT 类型、连接方法和耗时。底层 `Agent` 通过 `on_traversal_succeeded` 交付 `TraversalResult`，由 `PeerConn` 接管独占通道。以下详细描述底层交付契约。
 
 [TransportChannel](../p2p/core/transport_channel.h) 已实现为保留 UDP 包边界的数据报通道。可靠传输、业务认证和业务握手由应用负责。
 
@@ -210,18 +228,18 @@ flowchart LR
     A --> N[NatCollector]
     A --> S[Signalling]
     S <--> App
-    PC -->|PeerId| C[TransportChannel]
+    PC -->|当前通道| C[TransportChannel]
     C --> U[SharedUdpSocket]
     U --> B[base UDP]
 ```
 
-同一个 base Executor 驱动控制面和数据面。业务数据由 PeerConn 按 PeerId 查找通道，收发不经过 Agent 的事务状态机。
+同一个 base Executor 驱动控制面和数据面。业务数据由 PeerConn 直接交给已绑定的通道，收发不经过 Agent 的事务状态机。
 
 ### 3.2 PeerConn、Agent、TransportChannel 与 SharedUdpSocket
 
 | 对象 | 核心职责 | 关系与数量 |
 |---|---|---|
-| PeerConn | 提供应用 API、管理连接、分发数据和关闭 | 一个本地节点持有一个 Agent，每个远端最多一条通道 |
+| PeerConn | 提供应用 API、管理连接、分发数据和关闭 | 每个实例绑定一个远端，持有一个 Agent 和至多一条通道 |
 | Agent | 组装模块、管理事务、处理外部控制消息、交付一次结果 | 一个 Agent 可管理多个事务并交付多个通道 |
 | TransportChannel | 校验收发端点，表示一条已验证路径 | PeerConn 独占句柄，每条通道关联一个 SharedUdpSocket |
 | SharedUdpSocket | 唯一底层接收、消费者路由、共享生命周期，调用 base 收发 | 独占一个 base::UdpSocket，可被多个候选/事务/通道引用 |
@@ -235,13 +253,13 @@ Agent 建立路径，PeerConn 管理已连接的对端，SharedUdpSocket 保持�
 | 时点 | 持有与转移 |
 |---|---|
 | 路径确认期间 | 发布流程临时持有待交付通道；候选引用保活实际 Socket |
-| 成功回调期间 | PeerConn 将 TraversalResult 中的 unique_ptr 移入对端表，向应用交付 ConnectionInfo |
+| 成功回调期间 | PeerConn 将 TraversalResult 中的 unique_ptr 移入当前实例的 channel_，向应用交付 ConnectionInfo |
 | 成功回调之后 | PeerConn 独占通道，Agent 不参与逐包收发 |
 | 通道关闭 | 释放本通道路由及强引用，不影响同 Socket 的其他通道 |
 | 最后一个监听器/候选/通道退出 | 停止底层接收并关闭 Socket，等原生操作排空后析构 |
 | Executor | 应用拥有，必须活到以上清理完成；引用计数不能代替事件循环继续运行 |
 
-路由通过弱引用访问通道。关闭时，PeerConn 等待通道排空后移除对端记录。共享监听器的关闭事件留到整体停止时统一等待。
+路由通过弱引用访问通道。关闭时，PeerConn 等待通道排空后释放通道并回到 Idle。共享监听器的关闭事件留到整体停止时统一等待。
 
 ## 4. 模块划分与核心类
 
@@ -253,7 +271,7 @@ Agent 建立路径，PeerConn 管理已连接的对端，SharedUdpSocket 保持�
 
 | 模块 / 目录 | 核心类或组成 | 对外产物 / 职责 | 直接依赖 |
 |---|---|---|---|
-| p2p / p2p/peer_conn | PeerConn、ConnectionInfo | 按 PeerId 建连、收发、取消和关闭 | agent |
+| p2p / p2p/peer_conn | PeerConn、ConnectionInfo | 面向绑定的远端建连、收发、取消和关闭 | agent |
 | p2p_signalling / p2p/signalling | Signalling、PunchSignaling | 信令编解码、接收分发与请求关联 | core |
 | p2p_agent / p2p/agent | Agent、TraversalTaskManager | 组装收集器、协商身份与角色、调度两条分支、裁决唯一终态 | direct、punch、nat、core、base |
 | p2p_direct / p2p/direct | DirectConnector | 调度已授权的 LAN、公网和 IPv6 路径，不依赖具体打洞方法 | socket_pool、core、base |

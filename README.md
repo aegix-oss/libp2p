@@ -2,7 +2,7 @@
 
 [简体中文](README_cn.md)
 
-**libp2p** is a C++20 static library. Create one [PeerConn](p2p/peer_conn.h) per local node on a [base](https://github.com/aegix-oss/base) `Executor`. Use your authenticated signaling transport and address each remote peer by `PeerId` to connect, exchange UDP datagrams and disconnect.
+**libp2p** is a C++20 static library. Create one [PeerConn](p2p/peer_conn.h) per remote participant on a [base](https://github.com/aegix-oss/base) `Executor`. Your application owns the participant list and routes signaling by authenticated identity.
 
 ## Features
 
@@ -17,7 +17,7 @@
 
 ![PeerConn architecture](docs/figures/architecture.svg)
 
-`PeerConn` owns one `Agent` and a table of peers. Use the lower-level `Agent` directly if you need to own each `TransportChannel` independently.
+`PeerConn::Create(config, executor, remote)` binds a single remote peer. An empty or local remote ID returns null. Each instance owns an `Agent`. Pass a shared external `NatCollector` as the optional fourth argument. Use `Agent` directly to own a `TransportChannel`.
 
 `PeerConn::Create()` returns `std::shared_ptr<PeerConn>`. Capture a `weak_ptr` when a callback needs to access its own connection to avoid cycles. Use `co_await conn->async_stop()` on the owning executor before exit. If you store the stop task in a variable, the completed task can retain the connection until the task is destroyed.
 
@@ -25,7 +25,7 @@
 
 ![Negotiation, direct probes and hole punching](docs/figures/traversal.svg)
 
-[Agent](p2p/agent/agent.h) manages traversal. [TraversalTaskManager](p2p/agent/traversal_task_manager.cc) manages connections on its executor. Each [TraversalTask](p2p/agent/traversal_task.h) owns the transaction IDs, candidate pairs, validation state and deadline for one connection. Only one transaction can be active per remote peer. If both peers call `Connect()`, they compare peer IDs in byte order to choose the transaction initiator. Either application can cancel with `async_disconnect(peer)`.
+[Agent](p2p/agent/agent.h) manages traversal. [TraversalTaskManager](p2p/agent/traversal_task_manager.cc) manages connections on its executor. Each [TraversalTask](p2p/agent/traversal_task.h) owns the transaction IDs, candidate pairs, validation state and deadline for one connection. Only one transaction can be active per remote peer. If both peers call `Connect()`, they compare peer IDs in byte order to choose the transaction initiator. Either application can cancel with `async_disconnect()`.
 
 At [connection setup](examples/peer_conn/main.cc), [PunchSignaling](p2p/signalling/signalling.cc) exchanges direct candidates, NAT snapshots and capabilities. Both peers evaluate [PunchPolicy](p2p/punch/punch_policy.cc) with the same ordered inputs. The transaction initiator confirms the final route. The active punching peer requests a listener. For example, A may call `Connect()` while B requests a listener and reverse probes from A.
 
@@ -38,11 +38,11 @@ During each traversal, direct probes and the negotiated punch role borrow one [C
 | Feature | API and behavior |
 | --- | --- |
 | Lifecycle | Call `PeerConn::Create`, `SetCallbacks`, `Start` and `async_stop` on the owning executor. |
-| Connections | `Connect(peer)` reports admission status. `async_disconnect(peer)` cancels an attempt or closes a channel. |
+| Connections | `Connect()` reports admission status. `async_disconnect()` cancels an attempt or closes a channel. |
 | Signaling | Use `signalling()` with `SetFrameSender` and `ReceiveFrame` for bytes or `SetSender` and `Receive` for structured messages. |
 | Authorization | `on_incoming` admits inbound connections, which are rejected by default. `allow_candidate` checks the peer, destination address and port. |
-| Results | `on_connected`, `on_connect_failed` and `on_disconnected` report local events. Query `IsConnected` and `ConnectionCount` for live channels. |
-| Data | Use `Send`, `SendBatch` or `async_send_batch` by PeerId. Keep payloads alive until completion. Views in `on_receive` are borrowed for that callback only. |
+| Results | `on_connected`, `on_connect_failed` and `on_disconnected` report local events. Use `IsConnected()` for state and `remote_peer()` for identity. |
+| Data | Use `Send`, `SendBatch` or `async_send_batch` for the bound peer. Keep payloads alive until completion. Views in `on_receive` are borrowed for that callback only. |
 | Available methods | `Direct` supports IPv4 and IPv6. IPv4 traversal supports `ConeToCone`, `SymToCone` and `EasySymToEasySym`. |
 
 The application provides signaling transport, authentication and any required data encryption. Use `conn->signalling().SetFrameSender(...)` and `ReceiveFrame(...)` for the built-in frame codec or retain your own serialization with `SetSender` and `Receive`. Pass the peer identity from the authenticated transport. The session token only correlates signaling and UDP packets.
@@ -57,11 +57,11 @@ The default allows one symmetric round. Set `Config::supports_multi_round(peer)`
 
 ![Outbound connection, data and local disconnect](docs/figures/connection-sequence.svg)
 
-A successful `Connect()` means the attempt was admitted. Send from `on_connected` if needed. Buffered packets arrive through `on_receive` afterwards. Cancelling an attempt with `async_disconnect(peer)` triggers `on_connect_failed`.
+A successful `Connect()` means the attempt was admitted. Send from `on_connected` if needed. Buffered packets arrive through `on_receive` afterwards. Cancelling an attempt with `async_disconnect()` triggers `on_connect_failed`.
 
 ## Shared UDP and channel architecture
 
-`async_disconnect(peer)` closes one local channel. Other peers can keep using the shared listener. Local UDP closure does not notify the remote peer. `async_stop()` drains all channels and sockets.
+`async_disconnect()` closes one local channel. Other instances keep running. Local UDP closure does not notify the remote peer. `async_stop()` drains all channels and sockets.
 
 ![Two peers sharing a UDP socket](docs/figures/shared-udp.svg)
 
@@ -138,9 +138,9 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   Config config;
   config.local_ips = {ip};
   config.local_peer_id = alice;
-  auto a = PeerConn::Create(config, executor);
+  auto a = PeerConn::Create(config, executor, bob);
   config.local_peer_id = bob;
-  auto b = PeerConn::Create(config, executor);
+  auto b = PeerConn::Create(config, executor, alice);
 
   // In production, obtain the sender identity from the authenticated transport.
   auto link = [ip](PeerConn& local, PeerId from, PeerConn& remote, PeerId to,
@@ -160,8 +160,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   coro::Event received;
   const std::byte value{42};
   PeerConn::Callbacks sender, receiver;
-  sender.on_connected = [&](const ConnectionInfo& info) {
-    auto status = a->Send(info.remote_peer, {&value, 1}, [](base::Status sent) {
+  sender.on_connected = [&](const ConnectionInfo&) {
+    auto status = a->Send({&value, 1}, [](base::Status sent) {
       if (!sent.ok()) {
         std::cerr << sent.ToString() << "\n";
       }
@@ -179,8 +179,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
       }
     }
   };
-  if (link(*a, alice, *b, bob, std::move(sender)) &&
-      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect(bob).ok()) {
+  if (a && b && link(*a, alice, *b, bob, std::move(sender)) &&
+      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect().ok()) {
     co_await coro::anyOf(
         received.get(),
         executor.WaitFor(base::TimeDelta::FromMilliseconds(6000)));
@@ -262,7 +262,7 @@ cmake -S . -B build-offline -DFETCHCONTENT_SOURCE_DIR_BASE=/path/to/base -DFETCH
 
 | Program | What to try |
 |---|---|
-| [peer_conn_example](examples/peer_conn/main.cc) | Use one PeerConn per node and send by PeerId. |
+| [peer_conn_example](examples/peer_conn/main.cc) | Bind each PeerConn to one remote participant. |
 | [p2p_punch_example](examples/p2p_punch/main.cc) | Trace two agents, in-process signaling and UDP exchange after both agents stop. Use `--debug` for detailed logs. |
 | [p2p_m1_network_example](examples/m1_network.cc) | Read a network snapshot and its generation through `base::NetworkMonitor`. |
 | [nat_detect](examples/nat_detect/main.cc) | Inspect mapping, filtering and NAT classification. With no arguments it contacts the configured public STUN servers. You can also supply STUN hosts as arguments. |

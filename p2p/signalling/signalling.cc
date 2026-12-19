@@ -72,7 +72,8 @@ void Signalling::NotifySendFailure(const SendId& id) {
 }
 
 bool Signalling::ReceiveFrame(PeerId peer, std::span<const std::byte> frame) {
-  if (!dispatch_context_ || !dispatch_context_->dispatch ||
+  if ((!bound_peer_.empty() && peer != bound_peer_) || !dispatch_context_ ||
+      !dispatch_context_->dispatch ||
       dispatch_context_->pending_messages >= 128) {
     return false;
   }
@@ -85,7 +86,8 @@ bool Signalling::ReceiveFrame(PeerId peer, std::span<const std::byte> frame) {
 }
 
 void Signalling::Receive(PeerId peer, TraversalMessage message) {
-  if (!dispatch_context_ || !dispatch_context_->dispatch ||
+  if ((!bound_peer_.empty() && peer != bound_peer_) || !dispatch_context_ ||
+      !dispatch_context_->dispatch ||
       dispatch_context_->pending_messages >= 128) {
     return;
   }

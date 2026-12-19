@@ -1,7 +1,6 @@
 #include "p2p/peer_conn.h"
 
 #include <algorithm>
-#include <string_view>
 
 namespace p2p {
 namespace coro = base::coro;
@@ -30,21 +29,25 @@ coro::Task<void> Wait(std::shared_ptr<coro::Event> done) {
 }
 }  // namespace
 
-size_t PeerConn::PeerIdHash::operator()(const PeerId& id) const noexcept {
-  return std::hash<std::string_view>{}(
-      {reinterpret_cast<const char*>(id.bytes.data()), id.bytes.size()});
+PeerConn::PeerConn(base::Executor& executor,
+                   PeerId remote,
+                   std::unique_ptr<Agent> agent)
+    : executor_(executor), agent_(std::move(agent)), remote_(remote) {
+  agent_->signalling().bound_peer_ = remote_;
 }
-
-PeerConn::PeerConn(base::Executor& executor, std::unique_ptr<Agent> agent)
-    : executor_(executor), agent_(std::move(agent)) {}
 PeerConn::~PeerConn() = default;
 
 std::shared_ptr<PeerConn> PeerConn::Create(
     Config config,
     base::Executor& executor,
+    PeerId remote,
     std::shared_ptr<NatCollector> collector) {
+  if (remote.empty() || remote == config.local_peer_id) {
+    return {};
+  }
   auto agent = Agent::Create(std::move(config), executor, std::move(collector));
-  return std::shared_ptr<PeerConn>(new PeerConn(executor, std::move(agent)));
+  return std::shared_ptr<PeerConn>(
+      new PeerConn(executor, remote, std::move(agent)));
 }
 
 void PeerConn::SetCallbacks(Callbacks callbacks) {
@@ -67,18 +70,18 @@ base::Status PeerConn::Start() {
   p2p::Callbacks cb;
   cb.allow_candidate = [weak](PeerId id, Address address) {
     auto self = weak.lock();
-    return self && !self->stopping_ &&
+    return self && id == self->remote_ && !self->stopping_ &&
            self->callbacks_.allow_candidate(id, address);
   };
   cb.on_incoming =
       [weak](PeerId id, const NegotiateTraversal&) -> std::optional<ChannelId> {
     auto self = weak.lock();
-    if (!self || self->stopping_ || !self->callbacks_.on_incoming) {
+    if (!self || id != self->remote_ || self->stopping_ ||
+        !self->callbacks_.on_incoming) {
       return {};
     }
-    // Agent resolves simultaneous open for an existing connecting peer.
-    auto it = self->peers_.find(id);
-    if (it != self->peers_.end() && it->second.phase != Phase::Connecting) {
+    // Agent resolves simultaneous open for this same participant.
+    if (self->phase_ != Phase::Idle && self->phase_ != Phase::Connecting) {
       return {};
     }
     if (!self->callbacks_.on_incoming(id)) {
@@ -92,8 +95,10 @@ base::Status PeerConn::Start() {
     }
   };
   cb.on_traversal_started = [weak](PeerId id, TransactionId tx) {
-    if (auto self = weak.lock()) {
-      self->peers_.try_emplace(id, tx);
+    if (auto self = weak.lock(); self && id == self->remote_) {
+      self->transaction_ = tx;
+      self->done_ = std::make_shared<coro::Event>();
+      self->phase_ = Phase::Connecting;
     }
   };
   cb.on_failed = [weak](TransactionId tx, FailureReason reason) {
@@ -113,48 +118,43 @@ base::Status PeerConn::Start() {
 }
 
 void PeerConn::Failed(TransactionId tx, FailureReason reason) {
-  auto it = std::find_if(peers_.begin(), peers_.end(), [tx](const auto& item) {
-    return !item.second.channel && item.second.transaction == tx;
-  });
-  if (it == peers_.end()) {
+  if (!done_ || channel_ || transaction_ != tx) {
     return;
   }
-  auto id = it->first;
-  auto done = it->second.done;
-  peers_.erase(it);
+  auto done = std::move(done_);
+  phase_ = Phase::Idle;
   if (callbacks_.on_connect_failed) {
-    callbacks_.on_connect_failed(id, reason);
+    callbacks_.on_connect_failed(remote_, reason);
   }
   done->trigger();
 }
 
-TransportChannel* PeerConn::Channel(PeerId id) const {
-  auto it = peers_.find(id);
-  if (stopping_ || it == peers_.end() || it->second.phase != Phase::Connected) {
-    return nullptr;
-  }
-  return it->second.channel.get();
+TransportChannel* PeerConn::Channel() const {
+  return !stopping_ && phase_ == Phase::Connected ? channel_.get() : nullptr;
 }
 
 void PeerConn::Connected(TraversalResult result) {
   auto id = result.remote_peer;
-  auto& peer = peers_.at(id);
   std::erase_if(socket_events_,
                 [](const auto& event) { return event->triggered(); });
   socket_events_.insert(std::move(result.socket_closed));
+  if (id != remote_ || result.transaction_id != transaction_ || !done_ ||
+      channel_) {
+    return;
+  }
   // The agent may have committed a path just before shutdown began.
   // Never publish a channel that the application cannot use.
-  if (stopping_ || peer.phase == Phase::Closing) {
+  if (stopping_ || phase_ == Phase::Closing) {
     result.channel.reset();
     Failed(result.transaction_id,
            stopping_ ? FailureReason::kStopped : FailureReason::kCancelled);
     return;
   }
-  peer.channel = std::move(result.channel);
-  peer.phase = Phase::Connected;
+  channel_ = std::move(result.channel);
+  phase_ = Phase::Connected;
   ConnectionInfo info{id,
                       result.transaction_id,
-                      peer.channel->id(),
+                      channel_->id(),
                       result.local_address,
                       result.remote_address,
                       result.local_nat_type,
@@ -166,7 +166,7 @@ void PeerConn::Connected(TraversalResult result) {
   }
 
   // User code can disconnect inline. StartReceive can replay data inline too.
-  auto* channel = Channel(id);
+  auto* channel = Channel();
   if (!channel || channel->id() != info.channel_id) {
     return;
   }
@@ -174,60 +174,50 @@ void PeerConn::Connected(TraversalResult result) {
   auto status = channel->StartReceive(
       [weak, id](base::ReceiveBatch batch) {
         if (auto self = weak.lock();
-            self && self->Channel(id) && self->callbacks_.on_receive) {
+            self && self->Channel() && self->callbacks_.on_receive) {
           self->callbacks_.on_receive(id, batch);
         }
       },
-      [weak, id](base::Status) {
+      [weak](base::Status) {
         if (auto self = weak.lock()) {
-          self->Close(id, DisconnectReason::ReceiveError);
+          self->Close(DisconnectReason::ReceiveError);
         }
       });
   if (!status.ok()) {
-    Close(id, DisconnectReason::ReceiveError);
+    Close(DisconnectReason::ReceiveError);
   }
 }
 
 coro::Task<void> PeerConn::DrainChannel(std::shared_ptr<PeerConn> self,
-                                        PeerId id,
                                         DisconnectReason reason) {
-  auto& peer = self->peers_.at(id);
-  co_await peer.channel->async_close();
-  auto done = peer.done;
-  self->peers_.erase(id);
+  co_await self->channel_->async_close();
+  self->channel_.reset();
+  auto done = std::move(self->done_);
+  self->phase_ = Phase::Idle;
   if (self->callbacks_.on_disconnected) {
-    self->callbacks_.on_disconnected(id, reason);
+    self->callbacks_.on_disconnected(self->remote_, reason);
   }
   done->trigger();
 }
 
-std::shared_ptr<coro::Event> PeerConn::Close(PeerId id,
-                                             DisconnectReason reason) {
-  auto it = peers_.find(id);
-  if (it == peers_.end()) {
-    return {};
+std::shared_ptr<coro::Event> PeerConn::Close(DisconnectReason reason) {
+  if (phase_ == Phase::Idle || phase_ == Phase::Closing) {
+    return done_;
   }
-  auto& peer = it->second;
-  auto done = peer.done;
-  if (peer.phase == Phase::Closing) {
-    return done;
-  }
-  peer.phase = Phase::Closing;
-  if (peer.channel) {
-    peer.channel->StopReceive();
-    executor_.Spawn(&DrainChannel, shared_from_this(), id, reason);
+  auto done = done_;
+  phase_ = Phase::Closing;
+  if (channel_) {
+    channel_->StopReceive();
+    executor_.Spawn(&DrainChannel, shared_from_this(), reason);
   } else {
-    // Cancellation may complete synchronously and erase the record.
-    agent_->Cancel(peer.transaction);
+    agent_->Cancel(transaction_);
   }
   return done;
 }
 
 coro::Task<void> PeerConn::Drain(std::shared_ptr<PeerConn> self) {
   co_await self->agent_->async_stop();
-  while (!self->peers_.empty()) {
-    auto done =
-        self->Close(self->peers_.begin()->first, DisconnectReason::Stopped);
+  if (auto done = self->Close(DisconnectReason::Stopped)) {
     co_await *done;
   }
   for (auto& event : self->socket_events_) {
@@ -261,42 +251,31 @@ Statistics PeerConn::GetStatistics() const {
   return agent_->GetStatistics();
 }
 
-base::Status PeerConn::Connect(PeerId id, const ConnectOptions& options) {
-  if (stopping_ || peers_.contains(id)) {
-    return base::FailedPreconditionError("stopping or peer already active");
+base::Status PeerConn::Connect(const ConnectOptions& options) {
+  if (!started_ || stopping_ || phase_ != Phase::Idle) {
+    return base::FailedPreconditionError(
+        "not running or connection already active");
   }
-  return agent_->Connect(id, options).status();
+  return agent_->Connect(remote_, options).status();
 }
 
-bool PeerConn::IsConnected(PeerId id) const {
-  return Channel(id) != nullptr;
+bool PeerConn::IsConnected() const {
+  return Channel() != nullptr;
 }
 
-size_t PeerConn::ConnectionCount() const {
-  if (stopping_) {
-    return 0;
-  }
-  return std::count_if(peers_.begin(), peers_.end(), [](const auto& item) {
-    return item.second.phase == Phase::Connected;
-  });
-}
-
-base::Status PeerConn::Send(PeerId id,
-                            base::ConstBuffer buffer,
-                            SendCallback cb) {
+base::Status PeerConn::Send(base::ConstBuffer buffer, SendCallback cb) {
   if (!cb) {
     return base::InvalidArgumentError("missing send callback");
   }
-  return SendBatch(id, {&buffer, 1},
+  return SendBatch({&buffer, 1},
                    [cb = std::move(cb)](base::SendBatchResult result) {
                      cb(std::move(result.status));
                    });
 }
 
-base::Status PeerConn::SendBatch(PeerId id,
-                                 std::span<const base::ConstBuffer> buffers,
+base::Status PeerConn::SendBatch(std::span<const base::ConstBuffer> buffers,
                                  SendBatchCallback cb) {
-  auto* channel = Channel(id);
+  auto* channel = Channel();
   if (!channel) {
     return NotConnected();
   }
@@ -319,9 +298,8 @@ coro::Task<base::SendBatchResult> RejectSend() {
 }  // namespace
 
 coro::Task<base::SendBatchResult> PeerConn::async_send_batch(
-    PeerId id,
     std::span<const base::ConstBuffer> buffers) {
-  auto* channel = Channel(id);
+  auto* channel = Channel();
   if (!channel) {
     return RejectSend();
   }
@@ -331,8 +309,8 @@ coro::Task<base::SendBatchResult> PeerConn::async_send_batch(
   return SendPackets(std::move(task), std::move(packets), std::move(copy));
 }
 
-coro::Task<void> PeerConn::async_disconnect(PeerId id) {
-  return Wait(Close(id, DisconnectReason::Local));
+coro::Task<void> PeerConn::async_disconnect() {
+  return Wait(Close(DisconnectReason::Local));
 }
 
 coro::Task<void> PeerConn::async_stop() {

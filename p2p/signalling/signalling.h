@@ -46,6 +46,9 @@ class Signalling {
   void Receive(PeerId authenticated_peer, TraversalMessage);
 
  private:
+  friend class PeerConn;
+  // Standalone Agent accepts multiple peers. PeerConn binds one before Start.
+  PeerId bound_peer_{};
   struct DispatchContext;
   base::Executor& executor_;
   PeerId local_;

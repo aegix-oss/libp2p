@@ -4,7 +4,7 @@
 
 > **本篇先看什么**　把已经读过的 TraversalTask 当作一笔完整事务。沿 Connect、Launch、Run、FinishTask 看管理器如何接纳、统计和停止多笔事务。
 
-[双端示例](../../examples/p2p_punch/main.cc) 先释放两个 Agent，再开始业务收发。沿这个顺序，可以区分连接任务、管理器和已交付通道的寿命。按 PeerId 管理多条连接的入口见 [013](013-peer_conn_cn.md)。
+[双端示例](../../examples/p2p_punch/main.cc) 先释放两个 Agent，再开始业务收发。沿这个顺序，可以区分连接任务、管理器和已交付通道的寿命。绑定单个远端参与者的入口见 [013](013-peer_conn_cn.md)。
 
 ## 1. Agent、管理器和通道各自活到什么时候？
 
@@ -172,7 +172,7 @@ void TraversalTaskManager::Launch(Task task) {
   // 先登记再通知。即使回调立即请求取消，也能按本地 ID 找到这笔任务。
   active.push_back(task);
   if (cb.on_traversal_started) {
-    // PeerConn 在这里建立 Connecting 记录，
+    // PeerConn 在这里登记本次事务并进入 Connecting，
     // 早于任何成功或失败回调。
     cb.on_traversal_started(task->peer, task->id);
   }
@@ -181,7 +181,7 @@ void TraversalTaskManager::Launch(Task task) {
 }
 ```
 
-`Launch` 先更新计数和活动表，触发 `on_traversal_started`，再提交根协程。这也是 PeerConn 能在终态到达前创建对端记录的原因。同时发起只替换线上身份，本地取消仍使用返回的 ID。
+`Launch` 先更新计数和活动表，触发 `on_traversal_started`，再提交根协程。这也是 PeerConn 能在终态到达前记住当前事务号的原因。同时发起只替换线上身份，本地取消仍使用返回的 ID。
 
 ### 3.1 活动表为空，为什么仍然提示忙？
 
@@ -265,7 +265,7 @@ coro::Task<void> Run(base::Executor& e, int& exit_code) {
 }
 ```
 
-停机时等待两个 Agent 的清理，再释放句柄。成功分支使用此前保存的通道收发，最后先释放通道再等底层关闭。执行器一直保留到最后。`PeerConn` 会在自身停止流程里关闭所管理的通道，不能照搬这种寿命安排。
+停机时等待两个 Agent 的清理，再释放句柄。成功分支使用此前保存的通道收发，最后先释放通道再等底层关闭。执行器一直保留到最后。`PeerConn` 会在自身停止流程里关闭该实例持有的通道，不能照搬这种寿命安排。
 
 ### 4.1 用断点核对从受理到收发的顺序
 

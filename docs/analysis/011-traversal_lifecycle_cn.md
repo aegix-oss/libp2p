@@ -233,7 +233,7 @@ coro::Task<void> TraversalTaskManager::Drain(
 
 `Shutdown` 先关闭准入，复制活动表后逐个中止，避免同步唤醒时遍历失效。监听池退役、信令停止，自建采集器由管理器停止，外部共享采集器由其所有者管理。`CheckDrained` 要求 `stopping && !tasks`。活动表为空时，后台监听池或事务清理仍可能运行。
 
-假设 C1 和 C2 共用同一监听端口。关闭并释放 C1 后立即等待底层关闭，仍存活的 C2 就会挡住后续代码。应先关闭并释放所有通道，再统一等待关闭事件。对照 [SharedListener](../../tests/m3.cc#L597) 与 [PeerConn::Drain](../../p2p/peer_conn.cc#L226-L238)。
+直接使用 Agent 时，假设 C1 和 C2 共用同一监听端口。关闭并释放 C1 后立即等待底层关闭，仍存活的 C2 就会挡住后续代码。应先关闭并释放所有通道，再统一等待关闭事件。见 [SharedListener](../../tests/m3.cc#L597)。单个 PeerConn 则只需排空自己的通道和历次建连留下的关闭事件，见 [PeerConn::Drain](../../p2p/peer_conn.cc#L218-L228)。
 
 ## 6. 从故障现象找到测试用例和断点
 

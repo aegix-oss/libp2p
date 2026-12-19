@@ -1,6 +1,5 @@
 #pragma once
 
-#include <unordered_map>
 #include <unordered_set>
 
 #include "p2p/agent/agent.h"
@@ -22,7 +21,7 @@ struct ConnectionInfo {
 
 enum class DisconnectReason { Local, ReceiveError, Stopped };
 
-// One local identity, at most one connection per remote peer.
+// One logical connection to a fixed remote participant.
 // Use and destroy on the supplied executor. Await async_stop before teardown.
 class PeerConn final : public std::enable_shared_from_this<PeerConn> {
  public:
@@ -45,10 +44,14 @@ class PeerConn final : public std::enable_shared_from_this<PeerConn> {
   using SendCallback = std::function<void(base::Status)>;
   using SendBatchCallback = TransportChannel::SendBatchCallback;
 
-  // An optional shared collector must be started and stopped by its owner.
-  // Background drains retain the connection until their callbacks finish.
-  static std::shared_ptr<PeerConn>
-  Create(Config, base::Executor&, std::shared_ptr<NatCollector> collector = {});
+  // A missing or local remote ID is rejected. An optional shared collector must
+  // be started and stopped by its owner. Background drains retain the
+  // connection until their callbacks finish.
+  static std::shared_ptr<PeerConn> Create(
+      Config,
+      base::Executor&,
+      PeerId remote,
+      std::shared_ptr<NatCollector> collector = {});
   PeerConn(const PeerConn&) = delete;
   ~PeerConn();
 
@@ -62,50 +65,30 @@ class PeerConn final : public std::enable_shared_from_this<PeerConn> {
   Statistics GetStatistics() const;
 
   // A synchronous rejection does not produce a failure callback.
-  base::Status Connect(PeerId, const ConnectOptions& = {});
-  bool IsConnected(PeerId) const;
-  size_t ConnectionCount() const;
+  base::Status Connect(const ConnectOptions& = {});
+  PeerId remote_peer() const { return remote_; }
+  bool IsConnected() const;
 
   // One UDP datagram per buffer. Keep payloads unchanged until completion.
   // Synchronous rejection skips the callback.
-  base::Status Send(PeerId, base::ConstBuffer, SendCallback);
-  base::Status SendBatch(PeerId,
-                         std::span<const base::ConstBuffer>,
-                         SendBatchCallback);
+  base::Status Send(base::ConstBuffer, SendCallback);
+  base::Status SendBatch(std::span<const base::ConstBuffer>, SendBatchCallback);
   base::coro::Task<base::SendBatchResult> async_send_batch(
-      PeerId,
       std::span<const base::ConstBuffer>);
 
   // Cancel an attempt or drain one channel without waiting on shared listeners.
-  base::coro::Task<void> async_disconnect(PeerId);
+  base::coro::Task<void> async_disconnect();
   // Terminal. Drain all tasks, channels and sockets before executor shutdown.
   base::coro::Task<void> async_stop();
 
  private:
-  enum class Phase { Connecting, Connected, Closing };
-  struct Peer {
-    explicit Peer(TransactionId id) : transaction(id) {}
-    // Stable local ID, including when simultaneous open changes the wire ID.
-    TransactionId transaction;
-    Phase phase = Phase::Connecting;
-    // Present from handoff through completion of async_close.
-    std::unique_ptr<TransportChannel> channel;
-    // Join concurrent disconnects of this generation only.
-    std::shared_ptr<base::coro::Event> done =
-        std::make_shared<base::coro::Event>();
-  };
-
-  struct PeerIdHash {
-    size_t operator()(const PeerId&) const noexcept;
-  };
-
-  PeerConn(base::Executor&, std::unique_ptr<Agent>);
+  enum class Phase { Idle, Connecting, Connected, Closing };
+  PeerConn(base::Executor&, PeerId, std::unique_ptr<Agent>);
   void Failed(TransactionId, FailureReason);
   void Connected(TraversalResult);
-  TransportChannel* Channel(PeerId) const;
-  std::shared_ptr<base::coro::Event> Close(PeerId, DisconnectReason);
+  TransportChannel* Channel() const;
+  std::shared_ptr<base::coro::Event> Close(DisconnectReason);
   static base::coro::Task<void> DrainChannel(std::shared_ptr<PeerConn>,
-                                             PeerId,
                                              DisconnectReason);
   static base::coro::Task<void> Stop(std::shared_ptr<PeerConn>);
   static base::coro::Task<void> Drain(std::shared_ptr<PeerConn>);
@@ -115,8 +98,12 @@ class PeerConn final : public std::enable_shared_from_this<PeerConn> {
   // Creates paths and owns the signalling endpoint.
   std::unique_ptr<Agent> agent_;
   Callbacks callbacks_;
-  // One entry from task admission through channel shutdown.
-  std::unordered_map<PeerId, Peer, PeerIdHash> peers_;
+  const PeerId remote_;
+  Phase phase_ = Phase::Idle;
+  TransactionId transaction_{};
+  std::unique_ptr<TransportChannel> channel_;
+  // Each admitted attempt gets its own event, including reconnects.
+  std::shared_ptr<base::coro::Event> done_;
   // A shared listener can outlive every channel that used it.
   std::unordered_set<std::shared_ptr<base::coro::Event>> socket_events_;
   bool started_ = false;

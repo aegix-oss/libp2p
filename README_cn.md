@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-**libp2p** 是一个 C++20 静态库。应用在 [base](https://github.com/aegix-oss/base) 的 `Executor` 上创建一个 [PeerConn](p2p/peer_conn.h)，通过自己的认证信令交换连接信息。一个本地节点可以按 `PeerId` 连接多个远端、收发 UDP 数据和断开连接。
+**libp2p** 是一个 C++20 静态库。在 [base](https://github.com/aegix-oss/base) 的 `Executor` 上，每个 [PeerConn](p2p/peer_conn.h) 对应一个远端参与者。应用负责组织多个参与者，并按认证身份分发信令。
 
 ## 基本功能
 
@@ -17,7 +17,7 @@
 
 ![PeerConn 总体架构](docs/figures/architecture_cn.svg)
 
-`PeerConn` 持有一个 `Agent` 和一张对端表。需要独立接管 `TransportChannel` 时仍可直接使用底层 `Agent`。
+`PeerConn::Create(config, executor, remote)` 绑定一个远端，远端为空或与本地身份相同时返回空指针。每个实例独立持有一个 `Agent`，可选第四个参数用于共享外部 `NatCollector`。需要独立接管 `TransportChannel` 时可直接使用 `Agent`。
 
 `PeerConn::Create()` 返回 `std::shared_ptr<PeerConn>`。回调需要访问自身时可捕获 `weak_ptr`，避免循环引用。退出前在所属执行器上直接使用 `co_await conn->async_stop()`。如果将停止任务保存在变量中，该任务即使已完成，也可能持续持有对象直到任务销毁。
 
@@ -25,7 +25,7 @@
 
 ![直连与打洞的协商、执行和确认](docs/figures/traversal_cn.svg)
 
-[Agent](p2p/agent/agent.h) 负责建连。[TraversalTaskManager](p2p/agent/traversal_task_manager.cc) 在所属执行器上管理活动连接，每笔连接由一个 [TraversalTask](p2p/agent/traversal_task.h) 保存事务号、候选地址对、校验状态和截止时间。同一对端同时只允许一笔活动事务。两端同时调用 `Connect()` 时，按 PeerId 字节序确定事务发起方，应用仍可使用 `async_disconnect(peer)` 取消建连。
+[Agent](p2p/agent/agent.h) 负责建连。[TraversalTaskManager](p2p/agent/traversal_task_manager.cc) 在所属执行器上管理活动连接，每笔连接由一个 [TraversalTask](p2p/agent/traversal_task.h) 保存事务号、候选地址对、校验状态和截止时间。同一对端同时只允许一笔活动事务。两端同时调用 `Connect()` 时，按 PeerId 字节序确定事务发起方，应用仍可使用 `async_disconnect()` 取消建连。
 
 [启动连接](examples/peer_conn/main.cc)时，双方通过 [PunchSignaling](p2p/signalling/signalling.cc) 交换直连候选、NAT 快照和执行能力，再按相同的输入顺序调用 [PunchPolicy](p2p/punch/punch_policy.cc)。事务发起方负责最终选路，打洞主动方负责向对端申请监听器。两者可以是不同节点。例如 A 发起连接，B 可以根据协商结果向 A 申请监听端口并请求反向探测。
 
@@ -38,11 +38,11 @@
 | 功能 | 接口与行为 |
 | --- | --- |
 | 节点管理 | `PeerConn::Create`、`SetCallbacks`、`Start`、`async_stop` 均在所属执行器调用 |
-| 发起与取消 | `Connect(peer)` 返回受理状态。`async_disconnect(peer)` 取消建连或关闭已连接通道 |
+| 发起与取消 | `Connect()` 返回受理状态。`async_disconnect()` 取消建连或关闭已连接通道 |
 | 信令接入 | `signalling()` 提供 `SetFrameSender` 和 `ReceiveFrame`，也可用 `SetSender` 和 `Receive` 传递结构化消息 |
 | 入站与地址授权 | `on_incoming` 决定是否接受连接，未设置时拒绝入站。`allow_candidate` 审核对端、目标地址和端口 |
-| 连接结果 | `on_connected` 报告路径，`on_connect_failed` 报告建连失败，`on_disconnected` 报告本地关闭。`IsConnected` 和 `ConnectionCount` 查询连接 |
-| 业务数据 | `Send`、`SendBatch`、`async_send_batch` 按 PeerId 发送。发送完成前保持载荷有效。`on_receive` 中的视图只在回调内有效 |
+| 连接结果 | `on_connected` 报告路径，`on_connect_failed` 报告建连失败，`on_disconnected` 报告本地关闭。`IsConnected()` 查询当前连接，`remote_peer()` 返回绑定的身份 |
+| 业务数据 | `Send`、`SendBatch`、`async_send_batch` 向绑定的远端发送。发送完成前保持载荷有效。`on_receive` 中的视图只在回调内有效 |
 | 可执行的连接方式 | `Direct` 支持 IPv4 和 IPv6。IPv4 打洞支持 `ConeToCone`、`SymToCone` 和 `EasySymToEasySym` |
 
 应用负责信令传输、身份认证和业务数据加密。已有结构化接口由应用序列化。也可通过 `conn->signalling().SetFrameSender(...)` 和 `ReceiveFrame(...)` 使用内置字节编解码。接收时传入从认证通路取得的对端身份。会话令牌只用于关联信令和 UDP 报文。详见[PeerConn 接入](docs/analysis/013-peer_conn_cn.md)和[信令编解码与路由](docs/analysis/006-signalling_codec_cn.md)。
@@ -57,11 +57,11 @@
 
 ![主动建连、业务收发与本地断开](docs/figures/connection-sequence_cn.svg)
 
-`Connect()` 返回成功表示任务已受理。收到 `on_connected` 后即可发送，早到的业务包随后通过 `on_receive` 交付。建连中调用 `async_disconnect(peer)` 会取消任务并触发 `on_connect_failed`。
+`Connect()` 返回成功表示任务已受理。收到 `on_connected` 后即可发送，早到的业务包随后通过 `on_receive` 交付。建连中调用 `async_disconnect()` 会取消任务并触发 `on_connect_failed`。
 
 ## 共享 UDP 与数据通道架构
 
-`async_disconnect(peer)` 只关闭指定对端的本地通道。共享监听器可继续服务其他对端。UDP 本地关闭不会自动通知远端。`async_stop()` 会等待所有通道和底层 Socket 关闭。
+`async_disconnect()` 只关闭指定对端的本地通道。其他实例可继续通信。UDP 本地关闭不会自动通知远端。`async_stop()` 会等待所有通道和底层 Socket 关闭。
 
 ![两个对端共用一个 UDP Socket](docs/figures/shared-udp_cn.svg)
 
@@ -138,9 +138,9 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   Config config;
   config.local_ips = {ip};
   config.local_peer_id = alice;
-  auto a = PeerConn::Create(config, executor);
+  auto a = PeerConn::Create(config, executor, bob);
   config.local_peer_id = bob;
-  auto b = PeerConn::Create(config, executor);
+  auto b = PeerConn::Create(config, executor, alice);
 
   // In production, obtain the sender identity from the authenticated transport.
   auto link = [ip](PeerConn& local, PeerId from, PeerConn& remote, PeerId to,
@@ -160,8 +160,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
   coro::Event received;
   const std::byte value{42};
   PeerConn::Callbacks sender, receiver;
-  sender.on_connected = [&](const ConnectionInfo& info) {
-    auto status = a->Send(info.remote_peer, {&value, 1}, [](base::Status sent) {
+  sender.on_connected = [&](const ConnectionInfo&) {
+    auto status = a->Send({&value, 1}, [](base::Status sent) {
       if (!sent.ok()) {
         std::cerr << sent.ToString() << "\n";
       }
@@ -179,8 +179,8 @@ coro::Task<void> Run(base::Executor& executor, int& result) {
       }
     }
   };
-  if (link(*a, alice, *b, bob, std::move(sender)) &&
-      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect(bob).ok()) {
+  if (a && b && link(*a, alice, *b, bob, std::move(sender)) &&
+      link(*b, bob, *a, alice, std::move(receiver)) && a->Connect().ok()) {
     co_await coro::anyOf(
         received.get(),
         executor.WaitFor(base::TimeDelta::FromMilliseconds(6000)));
@@ -262,7 +262,7 @@ cmake -S . -B build-offline -DFETCHCONTENT_SOURCE_DIR_BASE=/path/to/base -DFETCH
 
 | 示例程序 | 适用场景 |
 |---|---|
-| [peer_conn_example](examples/peer_conn/main.cc) | 一个节点持有一个 PeerConn，按 PeerId 收发。 |
+| [peer_conn_example](examples/peer_conn/main.cc) | 每个实例绑定一个远端参与者。 |
 | [p2p_punch_example](examples/p2p_punch/main.cc) | 跟踪两个 Agent 如何传递进程内信令，并在 Agent 停止后继续双向收发。传入 `--debug` 可查看详细日志。 |
 | [p2p_m1_network_example](examples/m1_network.cc) | 使用 `base::NetworkMonitor` 获取网络快照与网络代次。 |
 | [nat_detect](examples/nat_detect/main.cc) | 查看映射、过滤行为和 NAT 类型。无参数时会访问示例预设的公网 STUN 服务，也可以指定服务地址。 |

@@ -23,22 +23,9 @@
 
 ## 3. 从调用方进入源码
 
-```mermaid
-flowchart TD
-  A[Task::Run] --> B[Execute / aborted / deadline]
-  B --> C[注销订阅并排空 replies]
-  C --> D{confirmed 且 live 且 PathReady 后仍存活}
-  D -->|是| E[published 为真]
-  D -->|否| F[保留首个错误或记超时]
-  E --> M[Manager::Run 移出 active 并更新统计]
-  F --> M
-  M --> T[Task::Finish]
-  T -->|成功| P[InstallReplay 并移动通道]
-  T -->|失败| Q[释放 pending 并报告原因]
-  P --> S[pool.async_stop]
-  Q --> S
-  S --> Z[Manager::FinishTask]
-```
+[![通道何时交付，何时回滚](figures/008-flow.svg)](figures/008-flow.svg)
+
+[查看大图](figures/008-flow.svg)
 
 ### 3.1 在 PathReady 回调里取消
 
@@ -46,20 +33,25 @@ flowchart TD
 
 ```cpp
 coro::Task<void> TraversalTask::Run() {
+  // 任务提交后可能已被取消。未开始执行时也要走下面的统一终态判断。
   if (live()) {
-    // A packet callback cannot suspend. Its replies are children of this
-    // transaction. Detach callbacks before draining the last borrowed pair.
+    // 收包回调本身不能挂起，所有异步回复都归这个外层任务组管理。
     co_await coro::RunTaskGroup(
         [&](coro::TaskGroup& replies) -> coro::Task<void> {
+          // 正常执行、中止事件和总截止时间三者竞争，任一结束都会撤销其余等待。
           co_await coro::anyOf(Execute(replies), aborted.get(),
                                services.executor.WaitUntil(deadline));
+          // 先解除订阅，阻止新回复继续借用候选。再取消已有回复并等任务组排空。
           subscriptions.clear();
           replies.Cancel();
         });
   }
+  // 只有本端已确认且仍存活才通知 PathReady。
+  // 回调返回后还会再检查一次。
   published =
       confirmed.triggered() && live() && Transition(StateName::PathReady);
   if (!published) {
+    // 未发布时用超时兜底。Fail 只写首个错误，不会覆盖回调写入的取消原因。
     Fail(Reason::kTimeout);
   }
 }
@@ -69,9 +61,11 @@ coro::Task<void> TraversalTask::Run() {
 
 ```cpp
 bool TraversalTask::Transition(StateName n) {
+  // 状态回调同步执行，应用可在这里按本地事务 ID 调用 Cancel。
   if (services.cb.on_state_changed) {
     services.cb.on_state_changed(id, n);
   }
+  // 必须读取回调之后的状态。若已取消、到期或发布，调用方不能继续推进。
   return live();
 }
 ```
@@ -86,16 +80,22 @@ bool TraversalTask::Transition(StateName n) {
 coro::Task<void> TraversalTaskManager::Run(
     std::shared_ptr<TraversalTaskManager> self,
     Task task) {
+  // 根协程按值持有 self 和 task。即使外部释放 Agent，
+  // 管理器仍能完成清理。
   auto& s = *self;
   LOGI("Traversal started: tx={} role={} active={} timeout_ms={}",
        task->id.ToString(), task->initiator ? "initiator" : "responder",
        s.active.size(), s.config.connect_timeout.ToMilliseconds());
+  // 等待握手结束、取消或超时。返回时已决定是否发布，成功或失败回调尚未执行。
   co_await task->Run();
   s.stats.sent_packets += task->sent_packets;
+  // 在通知业务前移出活动表，避免回调中查询时仍把旧任务视为活动连接。
   std::erase(s.active, task);
   s.Prune();
+  // 历史使用线上 wire。即使双发起仲裁替换了线上身份，也能拦住旧消息重传。
   s.history.push_back(
       {task->peer, task->wire, base::Clock::Get()->Now() + kLifetime});
+  // 成功、取消和失败只计入其中一项。停止导致的中断与主动取消归入同一统计。
   if (task->published) {
     ++s.stats.succeeded;
   } else if (task->error == Reason::kCancelled ||
@@ -104,7 +104,10 @@ coro::Task<void> TraversalTaskManager::Run(
   } else {
     ++s.stats.failed;
   }
+  // Finish 内调用终态回调并等待池排空。
+  // 活动表为空并不表示这些工作已结束。
   co_await task->Finish();
+  // 最后才减少任务数，停机等待者由 CheckDrained 判断是否可以恢复。
   s.FinishTask();
 }
 ```
@@ -113,12 +116,17 @@ coro::Task<void> TraversalTaskManager::Run(
 
 ```cpp
 coro::Task<void> TraversalTask::Finish() {
+  // 默认空编号表示没有端口交给业务，失败时按普通落选资源处理。
   SocketId winner;
   if (published) {
+    // 在 Publish 移动通道并调用用户代码前，先保存获胜端口的本地编号。
     winner = candidate_pairs[*selected_pair_index].socket;
     Publish();
   } else {
+    // 失败时销毁尚未交付的通道，撤销预留路由并释放暂存数据。
     pending.reset();
+    // 主动取消与 Agent 停止都报告 Cancelled，
+    // 但失败回调仍收到具体原因。
     bool cancelled = error == Reason::kCancelled || error == Reason::kStopped;
     if (cancelled) {
       LOGI("Traversal cancelled: tx={} reason={}", id.ToString(),
@@ -129,9 +137,11 @@ coro::Task<void> TraversalTask::Finish() {
            FailureName(error),
            (base::Clock::Get()->Now() - start).ToMilliseconds(), sent_packets);
     }
+    // 先广播最终状态，再通知失败。任务已从活动表移除，不能再次取消发布。
     Transition(cancelled ? StateName::Cancelled : StateName::Failed);
     services.cb.on_failed(id, error);
   }
+  // 成功时跳过获胜端口。失败时等待需要由本事务关闭的全部端口。
   co_await pool.async_stop(winner);
 }
 ```
@@ -146,18 +156,25 @@ coro::Task<void> TraversalTask::Finish() {
 
 ```cpp
 void TraversalTask::InstallReplay() {
+  // 仅为已选路径安装补答。使用校验器最终锁定的地址，端口可能与初始候选不同。
   auto& pair = candidate_pairs[*selected_pair_index];
   auto io = pool.Find(pair.socket);
   auto replay = std::make_shared<ConfirmationReplay>();
+  // 记录保存弱引用，避免为了等重传而使业务已经释放的 Socket 继续存活。
   replay->socket = io;
   replay->peer = pair.check.peer();
+  // 把生成回复需要的字段按值保存。任务销毁后仍可核对重发的 Confirm。
   replay->ack = {HandshakePacketType::ConfirmAck, wire, token,
                  pair.local.pair_id, nonce_};
+  // 只有响应端补发 ConfirmAck。过期后即便收到相同请求也不再补答。
   replay->responder = !initiator;
   replay->expires =
       base::Clock::Get()->Now() + base::TimeDelta::FromMilliseconds(30000);
+  // 正常握手订阅已经撤销。短期处理器接手交付后到达的重复确认。
   auto subscription = io->RegisterPacketHandler(
       80, [replay](const auto& d) { return replay->Handle(d); });
+  // 把订阅句柄移入 Expire。Socket 关闭或 30 秒到期时，
+  // 协程释放订阅。
   io->executor().Spawn(ConfirmationReplay::Expire, &io->executor(),
                        std::move(subscription), io->closed_event());
 }
@@ -173,31 +190,40 @@ void TraversalTask::InstallReplay() {
 
 ```cpp
 void TraversalTaskManager::Shutdown() {
+  // 重复停止直接返回，避免向同一组等待者重复发出中止通知。
   if (stopping) {
     return;
   }
+  // 先关闭准入。后续 Fail 可能同步恢复协程并触发用户回调。
   stopping = true;
   running = false;
   LOGI("Agent stopping: active={} tasks={}", active.size(), tasks);
+  // 复制活动表再遍历。被唤醒的任务可能从原表删除自己。
   auto pending = active;
   for (auto& task : pending) {
     task->Fail(Reason::kStopped);
   }
+  // 退役缓存监听器并停止信令分发。已交付通道持有各自的 IO 引用。
   listeners.Stop();
   signals.Stop();
+  // 外部传入的采集器可能仍由其他 Agent 使用，只停止自己创建的实例。
   if (owns_collector) {
     collector->Stop();
   }
+  // 没有后台任务时可以立即完成。否则由最后一个 FinishTask 再次检查。
   CheckDrained();
 }
 
-// Keep the manager alive even if the caller has already released the Agent.
 coro::Task<void> TraversalTaskManager::Drain(
     std::shared_ptr<TraversalTaskManager> s) {
+  // Drain 按值持有管理器，即使应用已释放 Agent，
+  // 等待期间对象仍有效。
   s->Shutdown();
   if (s->owns_collector) {
+    // 采集器有自己的停止事件，需要单独等它关闭临时探测端口。
     co_await s->collector->async_stop();
   }
+  // 管理器的事务和监听服务全部退出后再清空回调，避免丢失最后的终态通知。
   co_await s->drained;
   s->cb = {};
 }

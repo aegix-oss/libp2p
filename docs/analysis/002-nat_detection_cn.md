@@ -143,8 +143,27 @@ void PrintRound(const NatDetectionResult& result,
 [单轮调用](../../examples/nat_detect/main.cc#L159) 的核心语句如下。
 
 ```cpp
-auto current = co_await DetectNatType(*io, std::move(targets));
-PrintRound(current, labels);
+coro::Task<void> Run(base::Executor& e,
+                     const std::vector<std::string>& names,
+                     int& code) {
+  // ...
+  for (int round = 0; round < kRounds; ++round) {
+    std::vector<Address> targets;
+    std::vector<std::string> labels;
+    // ...
+    // 本轮所有目标共用一个主端口。轮次切换后再申请新端口。
+    auto io = SharedUdpSocket::Open(e, {base::IpAddress::Any4(), 0}, {},
+                                    std::make_shared<PendingBudget>());
+    // ...
+    // 打开成功后保留 Socket，避免后续轮次立即复用刚才的端口。
+    sockets.push_back(*io);
+    // ...
+    auto current = co_await DetectNatType(*io, std::move(targets));
+    PrintRound(current, labels);
+    // ...
+  }
+  // ...
+}
 ```
 
 这里的 `*io` 是主 Socket 的共享指针，`targets` 的类型是 `std::vector<Address>`。C++ 在编译时根据第二个参数的类型选择重载，运行时的元素数量不参与选择。
@@ -1479,25 +1498,30 @@ ctest --test-dir build -C RelWithDebInfo -R '^p2p_m2$' --output-on-failure
 
 业务代码包含 [p2p/nat/nat_detector.h](../../p2p/nat/nat_detector.h)，链接 `P2P::nat`。调用方持有共享 Socket，`targets` 是地址向量，`monitor` 是已启动的 `base::NetworkMonitor`。先读整轮的 `nat_info`，需要定位异常时再遍历 `probe_results`。
 
-**业务调用示例**（在调用方的协程内执行）
+**业务调用示例**（`InspectNat` 是本文示例协程）
 
 ```cpp
-// 传入地址向量会保留逐目标记录。网络代次用于判断以后能否复用该结果。
-auto sample = monitor->snapshot();
-const p2p::NetworkId network{sample.ok() ? sample->generation : 0};
-p2p::NatDetectionResult result =
-    co_await p2p::DetectNatType(socket, targets, network);
-// 业务分支读取枚举，日志使用名称。两者都来自同一份整轮摘要。
-const p2p::NatType type = result.nat_info.nat_type();
-const char* name = result.nat_info.Type();
+base::coro::Task<void> InspectNat(p2p::SharedUdpSocket::Ptr socket,
+                                  std::vector<p2p::Address> targets,
+                                  base::NetworkMonitor& monitor) {
+  // 传入地址向量会保留逐目标记录。网络代次用于判断以后能否复用该结果。
+  auto sample = monitor.snapshot();
+  const p2p::NetworkId network{sample.ok() ? sample->generation : 0};
+  p2p::NatDetectionResult result =
+      co_await p2p::DetectNatType(socket, targets, network);
+  // 业务分支读取枚举，日志使用名称。两者都来自同一份整轮摘要。
+  const p2p::NatType type = result.nat_info.nat_type();
+  const char* name = result.nat_info.Type();
+  // ...
 
-// 需要解释整轮结论时，按输入顺序检查每台服务留下的证据。
-for (const p2p::StunProbeResult& probe : result.probe_results) {
-  // 先判断可选映射是否存在。初次超时和复核失败时不能解引用 mapped。
-  if (probe.nat_info.mapped) {
-    // 左边是请求目标，右边是该目标看到的客户端公网映射。
-    std::cout << probe.target.ToString() << " -> "
-              << probe.nat_info.mapped->ToString() << '\n';
+  // 需要解释整轮结论时，按输入顺序检查每台服务留下的证据。
+  for (const p2p::StunProbeResult& probe : result.probe_results) {
+    // 先判断可选映射是否存在。初次超时和复核失败时不能解引用 mapped。
+    if (probe.nat_info.mapped) {
+      // 左边是请求目标，右边是该目标看到的客户端公网映射。
+      std::cout << probe.target.ToString() << " -> "
+                << probe.nat_info.mapped->ToString() << '\n';
+    }
   }
 }
 ```

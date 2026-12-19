@@ -25,45 +25,58 @@
 
 ## 3. 从调用方进入源码
 
-```mermaid
-flowchart TD
-  R[TraversalTask::Run · replies] --> E[Execute · probes]
-  E --> D[每个有效 Host 启动 DirectConnector::Probe]
-  E --> P[RunPunch → PunchConnector::Connect]
-  P --> C[主动端 Attempt]
-  P --> S[响应端 Serve]
-  D --> V[同一套 ConnectivityCheck]
-  C --> V
-  S --> V
-  V --> A[发起方 verified 后取消 probes 并 Confirm]
-  V --> B[响应方发出 ConfirmAck 后取消 probes]
-  A --> X[清除订阅并排空 replies]
-  B --> X
-```
+[![直连与打洞如何并行选路](figures/007-flow.svg)](figures/007-flow.svg)
+
+[查看大图](figures/007-flow.svg)
 
 ### 3.1 一个分支失败为何仍能成功
 
-[traversal_flow.cc · L313–334](../../p2p/agent/traversal_flow.cc#L313-L334)
+[traversal_flow.cc · L258–334](../../p2p/agent/traversal_flow.cc#L258-L334)
 
 ```cpp
+coro::Task<void> TraversalTask::Execute(coro::TaskGroup& replies) {
+  // ...
+  // 两条分支共用同一池和总期限，订阅回调把异步回复交给外层 replies。
+  Context context(
+      services.executor, pool, services.config.socket_options, services.budget,
+      deadline, [this] { return live() && !selected_pair_index; }, allow,
+      [&](SocketId socket) { Subscribe(socket, replies, allow); },
+      [this](uint64_t pair_id) { return Probe(pair_id); });
+  // ...
+  if (!Transition(StateName::Negotiating)) {
+    co_return;
+  }
+  // 先协商候选和角色，再启动下面的并发探测。
+  co_await Negotiate();
+  if (!live() || !Transition(StateName::Punching)) {
+    co_return;
+  }
+  // ...
+  // 这个组只管理主动探测。收包时派发的 Ack 由外层 replies 组继续处理。
   co_await coro::RunTaskGroup([&](coro::TaskGroup& probes) -> coro::Task<void> {
     for (auto& pair : candidate_pairs) {
+      // 只有协商匹配且仍启用的 Host 才能启动探测。
+      // 各任务通过编号重新查找候选。
       if (pair.enabled) {
         probes.Spawn(&DirectConnector::Probe, std::ref(context),
                      pair.local.pair_id);
       }
     }
+    // 没有打洞方法时保留直连任务。已协商打洞却找不到 IPv4 则终止事务。
     if (decision.method != PunchMethod::None) {
-      // A negotiated punch requires the local IPv4 mapping capability.
       if (ip == services.config.local_ips.end()) {
         Fail(Reason::kInvalidCandidate);
         co_return;
       }
+      // 把打洞也放进同一组。直连和映射路径共用 context、截止时间与取消条件。
       probes.Spawn(&TraversalTask::RunPunch, this, std::ref(context), *ip);
     }
+    // 发起方等双向证据，响应方要继续探测到 ConfirmAck 发送成功。
     co_await (initiator ? verified : confirmed);
+    // 先请求取消其余探测，再由 RunTaskGroup 等待子任务退出。
     probes.Cancel();
   });
+  // 此时探测组已排空。只有事务发起方可以选路并发送 Confirm。
   if (initiator) {
     co_await Confirm(services.executor);
   }
@@ -74,48 +87,43 @@ flowchart TD
 
 ### 3.2 从申请监听器到第一份 UDP 包
 
-```mermaid
-sequenceDiagram
-  participant C as PunchClient
-  participant S as PunchServer
-  participant L as PunchListenerPool
-  C->>S: SelectPunchListener
-  S->>L: Acquire
-  L-->>S: listener
-  S->>S: AttachSocket 并订阅
-  S-->>C: ListenerSelected
-  C->>C: OpenSocket、ResolveMapping、Activate
-  C->>S: UDP Probe
-  C->>S: 信令请求反向批次
-  S->>S: Target、授权、Activate
-  S-->>C: UDP Probe
-  S-->>C: PunchCompleted
-```
+[![从选择监听器到反向批次完成](figures/007-sequence.svg)](figures/007-sequence.svg)
+
+[查看大图](figures/007-sequence.svg)
 
 [Attempt](../../p2p/punch/punch_client.cc#L9-L67) 先核对监听候选编号、类型、地址授权和事务状态，再开本地 Socket。预测改变远端地址时还要重新授权。首个 UDP Probe 和信令可能乱序，[005](005-punch_validator_cn.md) 解释了为什么提前记录的来源还不足以触发 Ack。
 
-[punch_client.cc · L86–106](../../p2p/punch/punch_client.cc#L86-L106)
+[punch_client.cc · L81–106](../../p2p/punch/punch_client.cc#L81-L106)
 
 ```cpp
+coro::Task<FailureReason> PunchClient::RequestReverse(PunchContext& punch,
+                                                      uint64_t pair_id,
+                                                      Operation operation,
+                                                      TraversalPayload request,
+                                                      bool last_round) {
+  // 先假定批次没有报错。这个变量只记录反向请求的结果，不表示路径已验证。
   FailureReason reason = FailureReason::kNone;
   co_await coro::RunTaskGroup([&](coro::TaskGroup& probes) -> coro::Task<void> {
+    // 首包已在 Attempt 发出。重复探测与下面的信令等待并行，
+    // 避免 UDP 丢包后停住。
     probes.Spawn(&PunchClient::RepeatProbes, std::ref(punch), pair_id);
+    // 等待反向批次完成或出错，沿用整笔事务的截止时间。
     auto response = co_await punch.signaling.async_request(
         punch.core.executor, operation, std::move(request),
         punch.core.deadline);
+    // 把应用层错误带回 Connector，
+    // 由它决定是否针对 Busy 换编号重试。
     if (auto error = std::get_if<TraversalError>(&response)) {
       reason = error->reason;
     }
-    // Keep ordinary probes alive for the full window owned by the connector.
-    // A completed intermediate symmetric batch can advance immediately.
+    // 错误时立即停探测。中间对称轮完成也要停，给下一轮的新端口让出时间。
+    // 普通打洞和最后一轮成功时不主动取消，组会等到上层选路或取消。
     if (reason != FailureReason::kNone ||
         (!last_round && operation != Operation::SendPunchPacketCone)) {
       probes.Cancel();
     }
-    // A successful RPC only confirms batch completion. Leave final retries
-    // running until the parent observes UDP verification or cancels this
-    // attempt.
   });
+  // 返回 kNone 只能说明这次批次没有报告错误。
   co_return reason;
 }
 ```
@@ -130,31 +138,37 @@ sequenceDiagram
 bool PunchServer::Receive(PunchSignaling& signaling,
                           PunchInbox& inbox,
                           TraversalMessage message) {
+  // 一轮有两个独立的槽。先选择监听器，再请求从这个监听器向对端发包。
   const bool selecting = message.type == Operation::SelectPunchListener;
   auto& slot = selecting ? inbox.selection : inbox.batch;
-  // Selection routing was checked by the connector before reserving a lock.
   if (!selecting) {
+    // 反向请求必须与此前选中的监听器、方法和请求顺序相符。
     auto target = Target(inbox, message);
     if (!target) {
+      // 先回错再退出，不写入槽位，也不唤醒正在等待有效请求的 Serve。
       signaling.Reply(message, TraversalError{Reason::kInvalidCandidate});
       return false;
     }
+    // 仅首次收到有效批次时设置目标，重复包不能改变已经确定的目标。
     if (!slot.message) {
       inbox.target = *target;
     }
   }
+  // 已有消息时检查是否为同一请求的重传。内容不一致时保留原请求。
   if (slot.message) {
-    // A duplicate may replay a result, but must never wake Serve twice.
     if (!IsRetry(*slot.message, message)) {
       return false;
     }
+    // 原请求已完成就重放结果。仍在处理时只记一次重复，不再启动第二个批次。
     if (slot.result) {
       signaling.Reply(message, *slot.result);
     }
     return true;
   }
+  // 先保存完整消息再唤醒。等待协程可能在 trigger 内立即恢复并读取它。
   slot.message = std::move(message);
   slot.ready.trigger();
+  // 首次接收返回 false，调用方不会把它计入 duplicate_requests。
   return false;
 }
 ```
@@ -165,8 +179,12 @@ bool PunchServer::Receive(PunchSignaling& signaling,
 
 ```cpp
 bool PunchListener::Reusable(base::IpAddress ip, base::Timestamp now) const {
+  // 外部映射到期后，即使刚刚活动过也不能继续使用该公网地址。
   return (!mapping_expires || now < *mapping_expires) &&
+         // Pending 还没有可用映射，Retiring 已退役。
+         // 切换本地 IP 后也不能跨接口复用。
          state == State::Active && io->local().host() == ip &&
+         // 两个时间窗满足其一即可。若选中已过 31 秒、活动只过 20 秒，仍能复用。
          (now - selected < base::TimeDelta::FromSeconds(30) ||
           now - activity < base::TimeDelta::FromSeconds(40));
 }
@@ -176,22 +194,41 @@ bool PunchListener::Reusable(base::IpAddress ip, base::Timestamp now) const {
 
 ### 3.4 谁锁定路径
 
-[traversal_task.cc · L181–197](../../p2p/agent/traversal_task.cc#L181-L197)
+[traversal_task.cc · L170–197](../../p2p/agent/traversal_task.cc#L170-L197)
 
 ```cpp
+coro::Task<void> TraversalTask::Confirm(base::Executor& executor) {
+  if (!live()) {
+    co_return;
+  }
+  // 本次确认只生成一次随机值，后续重传必须沿用它。
+  Challenge nonce;
+  if (!base::FillSecureRandom(nonce.bytes).ok()) {
+    LOGE("Confirmation nonce generation failed: tx={}", id.ToString());
+    Fail(Reason::kSocketError);
+    co_return;
+  }
+  // verified 事件只说明有候选通过。重新按本地顺序查找，
+  // 处理多条路径同时就绪的情况。
   for (size_t i = 0; i < candidate_pairs.size(); ++i) {
     auto& pair = candidate_pairs[i];
+    // Prepare 先预留路由并记下下标和 nonce。
+    // 只有预留成功才开始发 Confirm。
     if (pair.enabled && pair.check.verified() && Prepare(i, nonce)) {
-      // Lock the route and nonce across retries, even if another pair verifies.
+      // 重传始终使用这一对和同一 nonce，其他候选后来通过也不再换路。
       while (live() && !confirmed.triggered()) {
         co_await Send(pair, HandshakePacketType::Confirm, nonce);
+        // 异步发送期间可能已收到 ConfirmAck。先查事件，
+        // 避免多等一个重试周期。
         if (confirmed.triggered()) {
           break;
         }
+        // 确认先到就立即继续，100 ms 先到则回到循环检查事务是否仍有效。
         co_await coro::anyOf(
             confirmed.get(),
             executor.WaitFor(base::TimeDelta::FromMilliseconds(100)));
       }
+      // 离开已选路径的确认循环后直接结束，不能再尝试下一个候选。
       co_return;
     }
   }
@@ -202,12 +239,26 @@ bool PunchListener::Reusable(base::IpAddress ip, base::Timestamp now) const {
 
 ### 3.5 为什么还要保留 replies
 
-[traversal_task.cc · L294–300](../../p2p/agent/traversal_task.cc#L294-L300)
+[traversal_task.cc · L278–300](../../p2p/agent/traversal_task.cc#L278-L300)
 
 ```cpp
+coro::Task<void> TraversalTask::Send(CandidatePair& pair,
+                                     HandshakePacketType type,
+                                     Challenge value) {
+  // ...
+  auto packet =
+      EncodeHandshakePacket({type, wire, token, pair.local.pair_id, value});
+  // 发送期间编码数组由当前协程帧保活。
+  auto status =
+      co_await pool.async_send(id, pair.socket, pair.check.peer(), packet);
+  // 发送失败时不增加成功计数，也不靠这次发送宣告确认完成。
   if (status.ok()) {
     ++sent_packets;
+    // 只允许响应端的 ConfirmAck 发送完成触发此路径。
+    // 等待期间可能已经取消。
     if (type == HandshakePacketType::ConfirmAck && live()) {
+      // 唤醒 Execute 中等待 confirmed 的响应方。
+      // 发起方仍需实际收到匹配的回包。
       confirmed.trigger();
     }
   }

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="936" viewBox="0 0 760 936" role="img" aria-labelledby="title">
+<title id="title">端口从登记到释放</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516c86"/></marker></defs>
+<rect width="760" height="936" rx="15" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="22" y="18" width="65" height="46" rx="10" fill="#173759" stroke="#173759" stroke-width="1.6"/>
+<text text-anchor="middle" x="54" y="49" font-size="23" font-weight="600" fill="white">004</text>
+<text text-anchor="start" x="105" y="50" font-size="27" font-weight="600" fill="#173759">端口从登记到释放</text>
+<rect x="22" y="86" width="348" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="124" font-size="23" font-weight="600" fill="#144788">Gather / Attempt</text>
+<text text-anchor="middle" x="196" y="153" font-size="21" font-weight="400" fill="#192f47">直连收集或主动打洞</text>
+<rect x="390" y="86" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="124" font-size="23" font-weight="600" fill="#115f57">Serve</text>
+<text text-anchor="middle" x="564" y="153" font-size="21" font-weight="400" fill="#192f47">响应端借用监听器</text>
+<path d="M196 170v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M564 170v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="210" width="348" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="248" font-size="23" font-weight="600" fill="#144788">OpenSocket</text>
+<text text-anchor="middle" x="196" y="277" font-size="21" font-weight="400" fill="#192f47">创建并登记新端口</text>
+<rect x="390" y="210" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="248" font-size="23" font-weight="600" fill="#115f57">AttachSocket</text>
+<text text-anchor="middle" x="564" y="277" font-size="21" font-weight="400" fill="#192f47">登记已有端口</text>
+<path d="M196 294V314H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M564 294V314H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 314v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="334" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="372" font-size="23" font-weight="600" fill="#144788">SocketPool</text>
+<text text-anchor="middle" x="380" y="401" font-size="21" font-weight="400" fill="#192f47">成功后返回本地 SocketId</text>
+<path d="M380 418v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="458" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="496" font-size="23" font-weight="600" fill="#144788">Subscribe</text>
+<text text-anchor="middle" x="380" y="525" font-size="21" font-weight="400" fill="#192f47">按 SocketId 注册收包回调</text>
+<path d="M380 542v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="582" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="620" font-size="23" font-weight="600" fill="#144788">候选配对</text>
+<text text-anchor="middle" x="380" y="649" font-size="21" font-weight="400" fill="#192f47">用 pair_id 关联两端候选</text>
+<path d="M380 666v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="706" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="744" font-size="23" font-weight="600" fill="#144788">Find → async_send</text>
+<text text-anchor="middle" x="380" y="773" font-size="21" font-weight="400" fill="#192f47">按本地编号找到实际发送端口</text>
+<path d="M380 790v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="830" width="620" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="868" font-size="23" font-weight="600" fill="#115f57">Finish → pool.async_stop</text>
+<text text-anchor="middle" x="380" y="897" font-size="21" font-weight="400" fill="#192f47">保留获胜端口，排空落选资源</text>
+</g>
+</svg>

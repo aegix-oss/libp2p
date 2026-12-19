@@ -44,34 +44,28 @@
 
 ### 调用流程
 
-```mermaid
-flowchart TD
-  A[UDP 收包] --> B{长度和魔数匹配}
-  B -->|否| C[继续分发]
-  B -->|是| D{事务号匹配}
-  D -->|否| C
-  D -->|是| E[DecodeHandshakePacket 校验完整格式]
-  E --> F{令牌和候选及端口均有效}
-  F -->|否| G[不更新校验器]
-  F -->|是| H{报文类型}
-  H -->|Probe| I[授权来源后 OnProbe]
-  H -->|Ack| J[OnAck 校验回显]
-  H -->|Confirm 或 ConfirmAck| K[检查已验证路径与确认值]
-  I --> L{同一来源两项证据齐全}
-  J --> L
-  L -->|是且为发起方| M[触发 verified]
-  L -->|否| N[等待下一份有效证据]
-```
+[![一份 UDP 报文能否推进握手](figures/005-flow.svg)](figures/005-flow.svg)
+
+[查看大图](figures/005-flow.svg)
 
 ### 3.1 谁给校验器提供初始地址
 
 先看直连分支。映射分支在 TraversalTask::Activate 中初始化校验器。直连从响应方收到协商请求开始。假设 A 通告了一个候选，B 在 `AnswerOffer` 中找到兼容的本地候选。B 需要把 A 的地址交给这对候选自己的校验器，成功后才把本地地址写入应答。
 
-[traversal_flow.cc · L204–224](../../p2p/agent/traversal_flow.cc#L204-L224)
+[traversal_flow.cc · L195–235](../../p2p/agent/traversal_flow.cc#L195-L235)
 
 ```cpp
+void TraversalTask::AnswerOffer() {
+  TraversalNegotiated reply;
+  auto& req = std::get<NegotiateTraversal>(selection->payload);
+  // ...
+  std::vector<detail::CandidatePair> matched;
+  matched.reserve(kMaxPairs);
+  // B 收到 A 的 Host 列表。每个候选独立配对，
+  // 验证证据不能跨路径复用。
   for (auto remote : req.candidates) {
     for (auto& local : candidate_pairs) {
+      // 只在类型和地址族相同的本地候选上初始化校验器。
       if (local.local.type != remote.type ||
           local.local.address.host().family() !=
               remote.address.host().family()) {
@@ -79,18 +73,25 @@ flowchart TD
       }
       detail::CandidatePair pair;
       pair.local = local.local;
+      // 沿用 A 的线上编号，同时保存 B 自己的 SocketId，
+      // 供收包时核对。
       pair.local.pair_id = remote.pair_id;
       pair.socket = local.socket;
       pair.remote = remote;
       pair.enabled = remote.type == CandidateType::Host;
+      // Start 把 A 的地址设为初始目标，并为这对候选生成 B 的挑战值。
       if (!pair.check.Start(remote.address).ok()) {
         continue;
       }
+      // 只有 Start 成功才向 A 通告本地地址。
+      // 移动到 matched 的记录保留刚生成的挑战。
       reply.listeners.push_back(pair.local);
       matched.push_back(std::move(pair));
       break;
     }
   }
+  // ...
+}
 ```
 
 A 的入口在 [SendOffer 的协商应答分支](../../p2p/agent/traversal_flow.cc)。它按 `remote.pair_id` 找回原候选，再调用 `pair->check.Start(remote.address)`。这里初始化失败会使整个事务以 `kSocketError` 结束。两端传入的始终是对方的地址，各自生成自己的挑战值。
@@ -104,10 +105,12 @@ base::Status ConnectivityCheck::Start(base::SocketAddress expected) {
   if (!ValidAddress(expected)) {
     return base::InvalidArgumentError("invalid path");
   }
+  // 每次启动都为本端产生新的挑战。后续 OnAck 只接受这个值的回显。
   auto status = base::FillSecureRandom(challenge_.bytes);
   if (!status.ok()) {
     return status;
   }
+  // 先使用协商得到的地址。首个有效 Probe 可能把端口更新为获准的实际来源。
   peer_ = expected;
   return status;
 }
@@ -129,6 +132,7 @@ coro::Task<void> TraversalTask::Send(CandidatePair& pair,
   // 发送 Probe 时 value 是本地挑战值，回复 Ack 时则原样回显对端挑战值。
   auto packet = EncodeHandshakePacket({type, wire, token, pair.local.pair_id, value});
   // 校验器保存当前目的地址，编码器只负责生成报文字节。
+  // 等待期间 packet 由当前协程帧保活，底层只借用其中的字节。
   auto status =
       co_await pool.async_send(id, pair.socket, pair.check.peer(), packet);
   // ...
@@ -253,7 +257,8 @@ bool TraversalTask::HandleHandshakePacket(
   // 用候选对 ID 查找对应记录。本地列表可能已重新排序，
   // 不能直接将报文里的 ID 当作数组下标。
   auto* pair = FindPair(m->pair_id);
-  // .. 早到的映射探测只记录来源，未激活时不能更新验证证据
+  // 早到的映射探测只记录来源，未激活时不能更新验证证据。
+  // ...
 
   // 即使令牌有效，也不能把一个套接字上的验证结果用于另一个套接字。
   if (!pair || !pair->enabled || pair->socket != socket) {
@@ -308,6 +313,7 @@ template<bool filter>
 unsigned dispatch(base::ConstBuffer bytes, const TransactionId* ids, int count) {
   for (int i = 0; i < count; ++i) {
     if (!IsHandshakePacket(bytes)) continue;  // 两个版本都检查长度与魔数
+    // 开启预筛选时，事务号不匹配就跳过完整解码。关闭时在解码后再比较。
     if (filter && !MatchesHandshakeTransaction(bytes, ids[i])) continue;
     auto decoded = DecodeHandshakePacket(bytes);    // 统计完整解码带来的成本
     if (!decoded || (!filter && decoded->transaction != ids[i])) continue;
@@ -323,38 +329,56 @@ unsigned dispatch(base::ConstBuffer bytes, const TransactionId* ids, int count) 
 
 [PunchClient::Attempt](../../p2p/punch/punch_client.cc) 先发 UDP Probe，再请求对端反向探测。两次发送经过不同通道。假设响应端已回复 `ListenerSelected`，接下来 UDP 先到，`SendPunchPacketCone` 仍在路上。响应端知道自己的监听端口，却还没有从这次请求拿到获准的反向目标。
 
-```mermaid
-sequenceDiagram
-    participant C as 主动打洞端
-    participant H as HandleHandshakePacket
-    participant S as PunchServer::Serve
-    participant V as ConnectivityCheck
-    S-->>C: ListenerSelected，编号 2
-    C->>H: Probe，来源 P:41001
-    H->>H: 找不到候选对，暂存 inbox.observed，返回 true
-    C->>S: SendPunchPacketCone，声明 P:41000
-    S->>S: 检查声明地址并调用 Activate
-    S->>V: 若端口变化获准，Start 使用 P:41001
-    C->>H: 再次发送 Probe
-    H->>V: OnProbe 记录对端挑战
-    H-->>C: 通过 replies 组发送 Ack
-```
+[![早到的 Probe 如何影响目标端口](figures/005-sequence.svg)](figures/005-sequence.svg)
+
+[查看大图](figures/005-sequence.svg)
 
 图中 P 代表同一个 IPv4 地址。早到的 Probe 由 [PunchConnector::Observe](../../p2p/punch/punch_connector.cc#L68-L80) 按轮次记录。只有该轮已经选好监听器、Socket 和 pair_id 都匹配时才保留第一次来源。此处没有保存借用的报文或挑战值。
 
-[punch_server.cc · L83–92](../../p2p/punch/punch_server.cc#L83-L92)
+[punch_server.cc · L40–103](../../p2p/punch/punch_server.cc#L40-L103)
 
 ```cpp
+coro::Task<Reason> PunchServer::Serve(PunchContext& punch, PunchInbox& inbox) {
+  auto reply = [&](PunchRequest& slot, TraversalPayload payload) {
+    slot.result = std::move(payload);
+    punch.signaling.Reply(*slot.message, *slot.result);
+  };
+  auto& selection = inbox.selection;
+  co_await selection.ready;
+  auto request = std::get<SelectPunchListener>(selection.message->payload);
+  std::shared_ptr<PunchListener> listener;
+  // ...
+  // 从本轮选中的监听器取得事务内编号。
+  auto socket = punch.core.AttachSocket(listener->io);
+  // ...
+  inbox.remote_nat = punch.remote_nat;
+  inbox.listener_socket = socket;
+  Candidate local{request.pair_id, listener->mapped,
+                  CandidateType::ServerReflexive};
+  reply(selection, ListenerSelected{local});
+  // 等到反向请求才有声明地址。等待期间首个 Probe 可能已经到达。
+  auto& batch = inbox.batch;
+  co_await batch.ready;
+  // ...
+  // 保留 inbox 中的原始目标，另取一份副本作为本轮实际发送地址。
   auto remote = inbox.target;
+  // 早到的 Probe 只能修正同一 IP 的端口。
+  // 新来源未获授权时仍用原目标。
   if (inbox.observed && inbox.observed->host() == remote.address.host() &&
       punch.Allows(*inbox.observed)) {
     remote.address = *inbox.observed;
   }
+  // 最终目标也必须通过授权。若事务已停止，短路求值会跳过 activate。
   if (!punch.Allows(remote.address) || !punch.core.running() ||
       !punch.activate(socket, local, remote, inbox.method)) {
+    // 激活前置检查或激活本身失败时，向请求方回错并结束本轮，不启动反向探测。
     reply(batch, TraversalError{Reason::kInvalidCandidate});
     co_return Reason::kInvalidCandidate;
   }
+  // ...
+  reply(batch, PunchCompleted{});
+  co_return Reason::kNone;
+}
 ```
 
 [Serve](../../p2p/punch/punch_server.cc) 从 `inbox.target` 取出反向请求对应的地址。只有同 IP 且获准的观测地址才会覆盖它，随后还会检查最终目标。调试时依次看 `inbox.target.address`、`inbox.observed` 和 `pair.check.peer()`。[Activate](../../p2p/agent/traversal_task.cc#L248-L267) 重新启动校验，首包只帮助确定目标，后续仍需收到有效 Probe 和 Ack。
@@ -370,22 +394,26 @@ bool TraversalTask::HandleHandshakePacket(
     const base::ReceivedDatagram& datagram,
     const std::function<bool(Address)>& allow) {
   // ...
+  // 候选对和收包端口已经匹配。下面只更新这条路径的证据。
   auto& check = pair->check;
   // ...
   if (m->type == HandshakePacketType::Probe) {
     // ...
     // 通过来源策略后才交给校验器。返回 true 时回显对端的挑战值。
     if (check.OnProbe(datagram.peer, m->value)) {
+      // 收包回调不能挂起。子任务按值拿走挑战，借用的候选对由外层回复组保护。
       replies.Spawn(&TraversalTask::Send, this, std::ref(*pair),
                     HandshakePacketType::Ack, m->value);
     }
   } else if (m->type == HandshakePacketType::Ack) {
+    // Ack 只核对本地挑战的回显，不再回复另一份 Ack。
     check.OnAck(datagram.peer, m->value);
   } else if (datagram.peer == check.peer() && check.verified()) {
     // ...
   }
   // 两种到达顺序都要检查。只有发起方还未选路时才唤醒探测协程。
   if (initiator && !selected_pair_index && check.verified()) {
+    // 事件只唤醒选路协程。最终使用哪一对，由 Confirm 再按顺序检查。
     verified.trigger();
   }
   return true;
@@ -432,8 +460,9 @@ bool ConnectivityCheck::OnProbe(base::SocketAddress from, Challenge value) {
 void ConnectivityCheck::OnAck(base::SocketAddress from, Challenge echo) {
   // 仅收到正确的回显还不能判定验证成功。
   // 对端 Probe 到达前，独立的 received_ 标志可能仍未置位。
+  // 只检查当前目标地址。若首次 Probe 已更新端口，
+  // 旧端口的 Ack 在这里被忽略。
   if (from == peer_ && echo == challenge_ && !echo.empty()) {
-    // 回显不匹配或到达过晚时，保留已有的有效验证记录。
     acknowledged_ = true;
   }
 }

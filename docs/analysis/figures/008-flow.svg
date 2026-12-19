@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="1106" viewBox="0 0 760 1106" role="img" aria-labelledby="title">
+<title id="title">通道何时交付，何时回滚</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516c86"/></marker></defs>
+<rect width="760" height="1106" rx="15" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="22" y="18" width="65" height="46" rx="10" fill="#173759" stroke="#173759" stroke-width="1.6"/>
+<text text-anchor="middle" x="54" y="49" font-size="23" font-weight="600" fill="white">008</text>
+<text text-anchor="start" x="105" y="50" font-size="27" font-weight="600" fill="#173759">通道何时交付，何时回滚</text>
+<rect x="70" y="86" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="124" font-size="23" font-weight="600" fill="#144788">TraversalTask::Run</text>
+<text text-anchor="middle" x="380" y="153" font-size="21" font-weight="400" fill="#192f47">等待 Execute、中止或截止时间</text>
+<path d="M380 170v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="210" width="620" height="58" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="247" font-size="23" font-weight="600" fill="#144788">注销订阅，排空 replies</text>
+<path d="M380 268v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="308" width="620" height="84" rx="#874710" fill="#fff5e6" stroke="#e7b369" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="346" font-size="23" font-weight="600" fill="#874710">是否已确认且任务仍存活？</text>
+<text text-anchor="middle" x="380" y="375" font-size="21" font-weight="400" fill="#192f47">调用 PathReady 回调后再次检查 live()</text>
+<path d="M380 392V412" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 412H196v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M380 412H564v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="432" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="470" font-size="23" font-weight="600" fill="#115f57">是 · published 为真</text>
+<text text-anchor="middle" x="196" y="499" font-size="21" font-weight="400" fill="#192f47">准备交付</text>
+<rect x="390" y="432" width="348" height="84" rx="#374766" fill="#f2f3f8" stroke="#b4bdce" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="470" font-size="23" font-weight="600" fill="#374766">否 · 不发布</text>
+<text text-anchor="middle" x="564" y="499" font-size="21" font-weight="400" fill="#192f47">保留首个错误或记录超时</text>
+<path d="M196 516V536H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M564 516V536H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 536v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="556" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="594" font-size="23" font-weight="600" fill="#144788">TraversalTaskManager::Run</text>
+<text text-anchor="middle" x="380" y="623" font-size="21" font-weight="400" fill="#192f47">移出活动表，记录历史并更新统计</text>
+<path d="M380 640v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="680" width="620" height="58" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="717" font-size="23" font-weight="600" fill="#144788">TraversalTask::Finish</text>
+<path d="M380 738V758" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 758H196v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M380 758H564v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="778" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="816" font-size="23" font-weight="600" fill="#115f57">成功 · Publish</text>
+<text text-anchor="middle" x="196" y="845" font-size="21" font-weight="400" fill="#192f47">安装补答处理器并移交通道</text>
+<rect x="390" y="778" width="348" height="84" rx="#374766" fill="#f2f3f8" stroke="#b4bdce" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="816" font-size="23" font-weight="600" fill="#374766">失败 · 回滚</text>
+<text text-anchor="middle" x="564" y="845" font-size="21" font-weight="400" fill="#192f47">释放 pending 并报告原因</text>
+<path d="M196 862V882H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M564 862V882H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 882v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="902" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="940" font-size="23" font-weight="600" fill="#144788">pool.async_stop</text>
+<text text-anchor="middle" x="380" y="969" font-size="21" font-weight="400" fill="#192f47">释放池引用并等待应关闭的端口</text>
+<path d="M380 986v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="1026" width="620" height="58" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="1063" font-size="23" font-weight="600" fill="#115f57">管理器调用 FinishTask</text>
+</g>
+</svg>

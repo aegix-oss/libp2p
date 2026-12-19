@@ -99,7 +99,7 @@ Open → Bind → StartReceive → 返回共享 Socket
 coro::Task<void> Run(base::Executor& e,
                      std::vector<std::string>& names,
                      int& code) {
-  ...
+  // ...
   // 使用 IPv4 通配地址，端口 0 让系统自动分配本地端口。
   // 第三个参数 {} 使用默认 SocketOptions。最后一个参数创建共享预算，
   // 同一服务若再打开其他 Socket，应传入同一份预算以统一统计缓存和通道 ID。
@@ -112,7 +112,7 @@ coro::Task<void> Run(base::Executor& e,
     e.Stop();
     co_return;
   }
-  ...
+  // ...
 }
 ```
 
@@ -163,7 +163,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
   // 缓存实际绑定结果，后续 local() 直接返回此值。
   // 例如 0.0.0.0:0 可能变成 0.0.0.0:5000，端口已确定，IP 仍为通配地址。
   s->local_ = *local;
-  ...
+  // ...
 }
 ```
 
@@ -179,7 +179,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     base::SocketAddress addr,
     const base::SocketOptions& opts,
     std::shared_ptr<PendingBudget> budget) {
-  ...
+  // ...
   // IPv4 和 IPv6 的通配绑定都可能从多个本地 IP 接收数据。
   // 例如两个包都发往端口 5000，来源也相同，只有实际目的 IP 不同。
   // 若只看 local_ 中的通配地址，这两份包将得到相同的路由键。
@@ -193,7 +193,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     return base::FailedPreconditionError(
         "wildcard requires packet destination");
   }
-  ...
+  // ...
 }
 ```
 
@@ -218,7 +218,7 @@ base::StatusOr<SharedUdpSocket::Ptr> SharedUdpSocket::Open(
     base::SocketAddress addr,
     const base::SocketOptions& opts,
     std::shared_ptr<PendingBudget> budget) {
-  ...
+  // ...
   // 底层回调只保留弱引用，避免与包装对象形成强引用环。
   std::weak_ptr<SharedUdpSocket> weak = s;
   // 只向底层订阅一次。此后增加 STUN 事务或业务通道都复用这两个入口。
@@ -342,7 +342,7 @@ A 和 B 的优先级都是 100，A 的注册序号更小，所以先由 A 检查
 
 ```cpp
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
-  ...
+  // ...
  private:
   // 通用列表和地址表都按值保存这份记录。记录负责排序和定位回调，
   // 真正的函数对象由订阅句柄或通道 Context 保活。
@@ -357,7 +357,7 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
   // 通用处理器使用有序数组，收包时按优先级依次检查。
   // 通道 C 只在 channels_by_pair_ 中，因此遍历这个 vector 时不会遇到 C。
   using PacketHandlerList = std::vector<PacketHandlerRegistration>;
-  ...
+  // ...
 };
 ```
 
@@ -366,14 +366,14 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
 ```cpp
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
  public:
-  ...
+  // ...
   // 公开接口只提供生命周期管理。复制句柄会延长订阅寿命，
   // 调用方可用 reset() 释放自己的引用，不能通过 -> 直接执行回调。
   using Subscription = std::shared_ptr<const void>;
-  ...
+  // ...
 
  private:
-  ...
+  // ...
   // 注册记录保留指向这个具体类型的弱引用，分发时 lock() 后即可调用。
   // 通用订阅单独分配这个对象，业务通道把它放在 Context 内部。
   struct PacketHandlerCallbacks {
@@ -382,7 +382,7 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
     // 可选。底层接收失败时被调用，返回值不会影响其他订阅的错误通知。
     ReceiveErrorHandler error_handler;
   };
-  ...
+  // ...
 };
 ```
 
@@ -424,7 +424,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
                        ChangeRequest change,
                        Address expected,
                        int ms) {
-  ...
+  // ...
   // 协程挂起等待响应时，局部句柄仍然存活。重传沿用同一订阅和事务 ID。
   auto subscription = io->RegisterPacketHandler(
       // 控制报文处理器使用优先级 100，先于优先级 0 的业务通道。
@@ -464,7 +464,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
         }
         result->ready.trigger();
       });
-  ...
+  // ...
 }
 ```
 
@@ -631,7 +631,7 @@ base::StatusOr<std::unique_ptr<TransportChannel>> TransportChannel::Create(
     Address local,
     Address peer,
     ChannelId requested_id) {
-  ...
+  // ...
   // s 是当前通道的 Context。回调本身就存放在 Context 内，
   // 若在这里强捕获 s，会形成自引用。分发时由锁定的别名指针保证 p 有效。
   s->packet_callbacks.handler = [p = s.get()](auto& d) { return p->Deliver(d); };
@@ -696,7 +696,7 @@ base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
     const AddressPair& addresses,
     ChannelId id,
     const std::shared_ptr<const PacketHandlerCallbacks>& callbacks) {
-  ...
+  // ...
   // 到这里已确认地址对可用。共享同一 budget 的 Socket 也共用这组 ID。
   auto& b = *budget_;
   // 未指定 ID 时，从共享的下一个候选值开始尝试。
@@ -713,7 +713,7 @@ base::StatusOr<ChannelId> SharedUdpSocket::RegisterChannel(
     LOGE("TransportChannel duplicate id={}", id.value);
     return base::InvalidArgumentError("duplicate id");
   }
-  ...
+  // ...
 }
 ```
 
@@ -777,15 +777,15 @@ SharedUdpSocket
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   // 每份包单独取快照。上一份包的回调新增的注册从下一份包起才可见。
   for (auto& d : b.packets()) {
-    ...
+    // ...
     // 此处已跳过通用列表为空的情况。复制指针即可保留当前列表的布局。
     auto snapshot = packet_handlers_;
     // 解引用得到 PacketHandlerList，r 只会依次引用 H、A、L。
     // 即使地址匹配 C，也要在循环内另调 DispatchChannel() 才能找到它。
     for (const auto& r : *snapshot) {
-      ...
+      // ...
     }
-    ...
+    // ...
   }
 }
 ```
@@ -858,9 +858,9 @@ DispatchChannel() 查地址表          有没有优先级高于 L 的匹配通�
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   for (auto& d : b.packets()) {
-    ...
+    // ...
     const auto limit = next_order_;  // 本包开始时为 4。
-    ...
+    // ...
     bool consumed = false;
     bool checked_channels = false;
     // 第 181 行。上一轮没有 break，就从 [H, A, L] 中取下一条记录。
@@ -890,7 +890,7 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
       }
       // handler 返回 false 时跳过上面的 if 体，自然进入下一轮。
     }
-    ...
+    // ...
   }
 }
 ```
@@ -973,13 +973,13 @@ bool SharedUdpSocket::DispatchChannel(const base::ReceivedDatagram& d,
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
   for (auto& d : b.packets()) {
-    ...
+    // ...
     // 保存本包开始时的序号上限。补查时不能重新读取可能已经增长的 next_order_。
     const auto limit = next_order_;
-    ...
+    // ...
     for (const auto& r : *snapshot) {
       // 例如快照只有 H 和 A，H 不查通道，A 只允许比它更早注册的通道先执行。
-      ...
+      // ...
     }
     // 前面无人认领，且尚未用完整上限查过。两个条件缺一不可，
     // 否则可能把已消费的包再次分发，或重复一次已经完成的查找。
@@ -987,7 +987,7 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
       // 这次传 4 而非 A.order = 1，注册序号为 2 的 C 终于可以执行。
       DispatchChannel(d, limit);
     }
-    ...
+    // ...
   }
 }
 ```
@@ -1013,7 +1013,7 @@ void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
     // 目的地址时，无法可靠地确定 (local, peer)。三种情况都跳过整份包。
     if (d.payload_truncated || d.control_truncated || !d.info.local_address) {
       // 省略限频告警，避免大量异常包反复打印日志。
-      ...
+      // ...
       continue;  // 外层循环：取下一份包，通用处理器和业务通道都不接收本包。
     }
 
@@ -1343,7 +1343,7 @@ STUN 请求和业务包都经由 `SharedUdpSocket::SendBatch` 提交给底层 So
 ```cpp
 class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
  public:
-  ...
+  // ...
   // d 是借用的批次视图。提交成功后，调用方要保持载荷有效且不修改，
   // 直到 cb 报告完成。多个通道通过同一底层 Socket 提交发送请求。
   base::Status SendBatch(std::span<const base::Datagram> d,
@@ -1352,7 +1352,7 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
     // 提交成功仅表示底层接受了请求，实际发送结果由 cb 报告。
     return socket_->SendBatch(d, std::move(cb));
   }
-  ...
+  // ...
 };
 ```
 
@@ -1460,7 +1460,7 @@ Socket 中的通道处理器 ─────────────────
 coro::Task<void> Run(base::Executor& e,
                      std::vector<std::string>& names,
                      int& code) {
-  ...
+  // ...
   // 先拷贝事件的共享指针，后面就不需要通过 Socket 访问它。
   auto closed_event = (*io)->closed_event();
   // 此时 io 仍持有包装对象，可以读取实际绑定地址。reset 后不能再这样访问。
@@ -1473,7 +1473,7 @@ coro::Task<void> Run(base::Executor& e,
   // 挂起当前协程，允许 Executor 继续运行，直到关闭回调触发事件。
   // 事件独立于包装对象存活。被唤醒表示关闭回调已发出通知，结果要看关闭日志。
   co_await *closed_event;
-  ...
+  // ...
 }
 ```
 
@@ -1630,7 +1630,7 @@ sequenceDiagram
 Task Transactions(base::Executor& e, int count) {
   // 省略服务端初始化。观察者和拦截器都以优先级 200 注册，观察者更早。
   // 观察者只计数并返回 false。拦截器仅在首包时回送错误事务 ID，随后放行重传。
-  ...
+  // ...
   {
     // 正常的 STUN 服务与前两个处理器共用 server，接收拦截器放行的请求。
     StunServer service;
@@ -1653,9 +1653,9 @@ Task Transactions(base::Executor& e, int count) {
     CHECK(observed == 2);
     // 同时检查第二轮确实得到一个有效结果，排除没有发起探测导致计数不变。
     CHECK(result.probe_results.size() == 1 && result.valid_target_count == 1);
-    ...
+    // ...
   }
-  ...
+  // ...
 }
 ```
 

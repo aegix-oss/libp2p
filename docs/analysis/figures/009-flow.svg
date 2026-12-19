@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="996" viewBox="0 0 760 996" role="img" aria-labelledby="title">
+<title id="title">从 Connect 到结果回调与停机</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516c86"/></marker></defs>
+<rect width="760" height="996" rx="15" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="22" y="18" width="65" height="46" rx="10" fill="#173759" stroke="#173759" stroke-width="1.6"/>
+<text text-anchor="middle" x="54" y="49" font-size="23" font-weight="600" fill="white">009</text>
+<text text-anchor="start" x="105" y="50" font-size="27" font-weight="600" fill="#173759">从 Connect 到结果回调与停机</text>
+<rect x="15" y="86" width="230" height="58" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="130" y="123" font-size="23" font-weight="600" fill="#144788">Peer / Agent</text>
+<rect x="265" y="86" width="230" height="58" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="123" font-size="23" font-weight="600" fill="#115f57">任务管理器</text>
+<rect x="515" y="86" width="230" height="58" rx="#874710" fill="#fff5e6" stroke="#e7b369" stroke-width="1.6"/>
+<text text-anchor="middle" x="630" y="123" font-size="23" font-weight="600" fill="#874710">TraversalTask</text>
+<path d="M130 144V974" stroke="#a6b9cb" stroke-dasharray="6 5" stroke-width="2"/>
+<path d="M380 144V974" stroke="#a6b9cb" stroke-dasharray="6 5" stroke-width="2"/>
+<path d="M630 144V974" stroke="#a6b9cb" stroke-dasharray="6 5" stroke-width="2"/>
+<rect x="16" y="153" width="460" height="78" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="246" y="188" font-size="23" font-weight="600" fill="#144788">Peer 配置 Agent</text>
+<text text-anchor="middle" x="246" y="217" font-size="21" font-weight="400" fill="#192f47">SetCallbacks → Start → Connect</text>
+<rect x="134" y="246" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="255" y="274" font-size="21" font-weight="600" fill="#144788">Agent::Connect</text>
+<path d="M130 293H376" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="150" y="325" width="460" height="78" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="360" font-size="23" font-weight="600" fill="#115f57">Launch</text>
+<text text-anchor="middle" x="380" y="389" font-size="21" font-weight="400" fill="#192f47">登记任务，通知应用事务已启动</text>
+<rect x="134" y="418" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="255" y="446" font-size="21" font-weight="600" fill="#115f57">返回本地事务 ID</text>
+<path d="M380 465H134" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="384" y="494" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="505" y="522" font-size="21" font-weight="600" fill="#115f57">Run</text>
+<path d="M380 541H626" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="384" y="570" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="505" y="598" font-size="21" font-weight="600" fill="#874710">published 与 error</text>
+<path d="M630 617H384" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="150" y="649" width="460" height="78" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="684" font-size="23" font-weight="600" fill="#115f57">更新事务记录</text>
+<text text-anchor="middle" x="380" y="713" font-size="21" font-weight="400" fill="#192f47">移出活动表并记入历史</text>
+<rect x="384" y="742" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="505" y="770" font-size="21" font-weight="600" fill="#115f57">Finish</text>
+<path d="M380 789H626" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="259" y="818" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="846" font-size="21" font-weight="600" fill="#874710">移交通道或通知失败</text>
+<path d="M630 865H134" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="134" y="894" width="242" height="38" rx="2" fill="#ffffff" stroke="#ffffff" stroke-width="1.6"/>
+<text text-anchor="middle" x="255" y="922" font-size="21" font-weight="600" fill="#144788">async_stop → Drain</text>
+<path d="M130 941H376" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</g>
+</svg>

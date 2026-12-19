@@ -23,45 +23,50 @@ A 发起连接，为什么可能由 B 请求监听器？沿一次 `NegotiateTrav
 
 ## 3. 从调用方进入源码
 
-```mermaid
-sequenceDiagram
-  participant A as A · SendOffer
-  participant M as B · Manager
-  participant B as B · AnswerOffer
-  A->>M: NegotiateTraversal
-  M->>M: Select 检查历史、候选与授权
-  M->>B: 启动或切换事务
-  B->>B: Select 策略、匹配 Host、缓存应答
-  B-->>A: TraversalNegotiated
-  A->>A: 按 A、B 顺序重算并校验
-```
+[![从协商请求到双方决策一致](figures/006-flow.svg)](figures/006-flow.svg)
+
+[查看大图](figures/006-flow.svg)
 
 ### 3.1 为什么连接不等待后台采样
 
-[traversal_flow.cc · L262–282](../../p2p/agent/traversal_flow.cc#L262-L282)
+[traversal_flow.cc · L258–334](../../p2p/agent/traversal_flow.cc#L258-L334)
 
 ```cpp
+coro::Task<void> TraversalTask::Execute(coro::TaskGroup& replies) {
+  if (!Transition(StateName::Gathering)) {
+    co_return;
+  }
+  // 映射分支使用第一个 IPv4 地址。即使没有 IPv4，
+  // 仍可能通过 IPv6 直连。
   auto ip = std::find_if(services.config.local_ips.begin(),
                          services.config.local_ips.end(),
                          [](auto address) { return address.IsIPv4(); });
+  // 没有可用快照时先以 Unknown 参与协商，不在这条连接上等待检测完成。
   NatType nat = NatType::Unknown;
+  // 共享采集器必须属于同一执行器、网络代次和本地接口。
   if (services.collector && ip != services.config.local_ips.end() &&
       services.collector->Compatible(services.executor, services.config.network,
                                      *ip)) {
     auto snapshot = services.collector->Snapshot();
+    // 检测端口是临时端口。这里只取 NAT 分类，打洞端口随后需要单独获取映射。
     if (snapshot.mapped && snapshot.local.host() == *ip) {
       nat = snapshot.nat_type();
     }
+    // 请求后台刷新，不在此处挂起。本次协商仍沿用刚才读取的分类。
     if (!snapshot.mapped) {
       services.collector->Refresh();
     }
   }
+  // mapped 表示有条件执行映射探测，即使快照为空也可能为真。
   const bool mapped = services.config.enable_cone &&
                       ip != services.config.local_ips.end() &&
                       !services.config.stun_servers.empty();
+  // 把本地配置和实际可用条件合并。缺少映射条件时也不能宣告专项能力。
   capabilities = {nat, mapped, mapped && services.config.enable_single_sym,
                   mapped && services.config.enable_both_easy,
                   services.config.try_cone_before_sym};
+  // ...
+}
 ```
 
 [采集器](../../p2p/nat/nat_collector.cc) 独立运行。执行器、网络和 IPv4 匹配时读取一次快照，映射缺失就请求刷新。本次仍可带 `Unknown` 协商。`mapped` 表示具备映射探测条件，和是否已有 NAT 结果分开判断。多轮能力另由 `supports_multi_round(peer)` 在协商前确定，见 [011](011-punch_algorithms_cn.md)。
@@ -86,24 +91,31 @@ PunchDecision PunchPolicy::Select(PeerId initiator,
                                   PeerId responder,
                                   PunchCapabilities second) {
   using enum PunchMethod;
+  // 两端都能执行普通打洞时，才允许选择它或把它作为对称打洞前的试探。
   const bool cone = first.cone && second.cone;
   auto select = [&](bool symmetric) -> PunchDecision {
+    // 参数按事务角色排列。调换两端再算一次，因为方法选择有方向性。
     auto forward = Method(first.nat, second.nat, symmetric);
     auto reverse = Method(second.nat, first.nat, symmetric);
+    // 优先采用正向结果。只有发起端没有可用方法时才检查反向结果。
     auto method = forward == None ? reverse : forward;
     if (method == None || (method == ConeToCone && !cone)) {
       return {};
     }
+    // 反向结果意味着响应方负责申请监听器，最终确认权仍留在事务发起方。
     PeerId active = forward == None ? responder : initiator;
+    // 双 EasySym 两端都能主动，统一按 PeerId 字节序打破平局。
     if (method == EasySymToEasySym && responder.bytes < initiator.bytes) {
       active = responder;
     }
+    // 双方都同意，且当前选的是专项方法时，才把普通试探排到前面。
     return {method, active,
             method != ConeToCone && cone && first.try_cone_before_sym &&
                 second.try_cone_before_sym};
   };
+  // 先算允许对称策略的结果，再根据选中的方法核对双方能力。
   auto decision = select(true);
-  // Re-evaluate with the disabled-symmetric rules at most once.
+  // 只要一端缺少该项能力，就禁用对称策略重算一次，结果也可能是 None。
   if ((decision.method == SymToCone &&
        !(first.single_sym && second.single_sym)) ||
       (decision.method == EasySymToEasySym &&
@@ -120,21 +132,48 @@ PunchDecision PunchPolicy::Select(PeerId initiator,
 
 ### 3.3 为什么要检查整份应答
 
-[traversal_flow.cc · L140–151](../../p2p/agent/traversal_flow.cc#L140-L151)
+[traversal_flow.cc · L115–193](../../p2p/agent/traversal_flow.cc#L115-L193)
 
 ```cpp
+coro::Task<void> TraversalTask::SendOffer() {
+  // ...
+  NegotiateTraversal offer;
+  offer.capabilities = capabilities;
+  for (auto& pair : candidate_pairs) {
+    offer.candidates.push_back(pair.local);
+  }
+  // 在本事务的总期限内等待协商应答。
+  auto result = co_await signaling.async_request(
+      services.executor, Op::NegotiateTraversal, std::move(offer), deadline);
+  // 等待期间若因同时发起而变成响应方，就不再处理原请求的结果。
+  if (!initiator || !live()) {
+    co_return;
+  }
+  if (auto error = std::get_if<TraversalError>(&result)) {
+    Fail(error->reason);
+    co_return;
+  }
+  // 此处已经处理过错误应答。成功路径只接受 TraversalNegotiated 载荷。
   auto* reply = std::get_if<TraversalNegotiated>(&result);
   if (!reply || reply->capabilities.nat < NatType::Unknown ||
       reply->capabilities.nat > NatType::SymmetricEasyDec ||
+      // 逐项检查 Host 编号、地址与应用授权。空列表需要有打洞分支兜底。
       !AllowedCandidates(services.cb, peer, reply->listeners) ||
       (reply->listeners.empty() &&
        reply->decision.method == PunchMethod::None) ||
+      // 按原来的发起方、响应方顺序重算。比较整份决策，包括主动端和试探开关。
       reply->decision != PunchPolicy::Select(services.config.local_peer_id,
                                              capabilities, peer,
                                              reply->capabilities)) {
+    // 拒绝整份不一致的应答，避免先启用其中一部分候选再发现角色冲突。
     Fail(Reason::kInvalidCandidate);
     co_return;
   }
+  remote_nat = reply->capabilities.nat;
+  decision = reply->decision;
+  // ...
+  negotiated = true;
+}
 ```
 
 [AllowedCandidates](../../p2p/agent/traversal_flow.cc#L62-L78) 允许至多两个不同的 Host 编号 1、3，逐项检查地址和应用授权。B 可以接受空 Host 列表，只要有可用打洞方法。B 如果没有任何匹配且方法为 None，就返回 `kUnsupported`。A 还会逐项核对本地编号、类型和地址族，全部通过后才启动各对校验。
@@ -149,6 +188,8 @@ PunchDecision PunchPolicy::Select(PeerId initiator,
 
 ```cpp
 coro::Task<void> TraversalTask::Negotiate() {
+  // 绑定当前 wire 与 token。仲裁后它们可能变化，
+  // 因此这里保留可再次调用的闭包。
   auto bind = [&] {
     signaling.Bind(services.config.local_peer_id, peer, wire, token,
                    [this](TraversalMessage message) {
@@ -156,14 +197,18 @@ coro::Task<void> TraversalTask::Negotiate() {
                    });
   };
   bind();
+  // 发起方在这里等待协商结果。等待期间，管理器可能收到对端的竞争请求。
   if (initiator) {
+    // 仍为发起方时 SendOffer 已处理结果。已取消或超时也不能继续应答。
     co_await SendOffer();
     if (initiator || !live()) {
       co_return;
     }
-    // The peer won simultaneous open. Rebind before replying on its wire ID.
+    // 走到这里说明本端改为响应方。重新绑定胜方的线上身份，
+    // 本地取消 ID 保持不变。
     bind();
   }
+  // 原本就是响应方和中途切换的任务共用这条同步应答路径。
   AnswerOffer();
 }
 ```
@@ -176,16 +221,20 @@ B 从 `SendOffer` 返回时会看到 `initiator` 已改变，重新绑定后才�
 
 ```cpp
 bool TraversalTask::Receive(SignalRoute route, TraversalMessage m) {
+  // 管理器已按 Peer 找到任务。还要排除上一笔事务的迟到消息和过期任务。
   if (!live() || m.transaction_id != wire || m.session_token != token) {
     return false;
   }
+  // 应答交给当前等待项核对请求号与载荷，不占用反向请求的收件槽。
   if (route == SignalRoute::Response) {
     signaling.Deliver(std::move(m));
   } else if (route == SignalRoute::Request && negotiated &&
              decision.active_peer == peer &&
              decision.method != PunchMethod::None) {
+    // 只有协商完成且对端被选为主动端，才接受它发来的监听或批次请求。
     return connector.HandleMessage(signaling, decision, std::move(m));
   }
+  // false 表示不增加重复请求计数，正常处理完一份应答也会走到这里。
   return false;
 }
 

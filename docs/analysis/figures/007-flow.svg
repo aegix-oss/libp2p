@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="936" viewBox="0 0 760 936" role="img" aria-labelledby="title">
+<title id="title">直连与打洞如何并行选路</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516c86"/></marker></defs>
+<rect width="760" height="936" rx="15" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="22" y="18" width="65" height="46" rx="10" fill="#173759" stroke="#173759" stroke-width="1.6"/>
+<text text-anchor="middle" x="54" y="49" font-size="23" font-weight="600" fill="white">007</text>
+<text text-anchor="start" x="105" y="50" font-size="27" font-weight="600" fill="#173759">直连与打洞如何并行选路</text>
+<rect x="70" y="86" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="124" font-size="23" font-weight="600" fill="#144788">TraversalTask::Run</text>
+<text text-anchor="middle" x="380" y="153" font-size="21" font-weight="400" fill="#192f47">外层 replies 负责握手回复</text>
+<path d="M380 170v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="210" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="248" font-size="23" font-weight="600" fill="#144788">Execute</text>
+<text text-anchor="middle" x="380" y="277" font-size="21" font-weight="400" fill="#192f47">内层 probes 并发探测</text>
+<path d="M380 294V314" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 314H196v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M380 314H564v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="334" width="348" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="372" font-size="23" font-weight="600" fill="#144788">DirectConnector::Probe</text>
+<text text-anchor="middle" x="196" y="401" font-size="21" font-weight="400" fill="#192f47">每个有效 Host 独立探测</text>
+<rect x="390" y="334" width="348" height="84" rx="#874710" fill="#fff5e6" stroke="#e7b369" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="372" font-size="23" font-weight="600" fill="#874710">RunPunch</text>
+<text text-anchor="middle" x="564" y="401" font-size="21" font-weight="400" fill="#192f47">PunchConnector::Connect</text>
+<path d="M196 418v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M564 418v36" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="458" width="348" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="496" font-size="23" font-weight="600" fill="#144788">直连候选</text>
+<text text-anchor="middle" x="196" y="525" font-size="21" font-weight="400" fill="#192f47">按各自的 pair_id 发送</text>
+<rect x="390" y="458" width="348" height="84" rx="#874710" fill="#fff5e6" stroke="#e7b369" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="496" font-size="23" font-weight="600" fill="#874710">打洞候选</text>
+<text text-anchor="middle" x="564" y="525" font-size="21" font-weight="400" fill="#192f47">主动端 Attempt，响应端 Serve</text>
+<path d="M196 542V562H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M564 542V562H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 562v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="582" width="620" height="84" rx="#144788" fill="#eef5ff" stroke="#92b7e4" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="620" font-size="23" font-weight="600" fill="#144788">ConnectivityCheck</text>
+<text text-anchor="middle" x="380" y="649" font-size="21" font-weight="400" fill="#192f47">分别校验每条路径的双向证据</text>
+<path d="M380 666V686" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 686H196v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M380 686H564v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="22" y="706" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="196" y="744" font-size="23" font-weight="600" fill="#115f57">事务发起方</text>
+<text text-anchor="middle" x="196" y="773" font-size="21" font-weight="400" fill="#192f47">verified 后停止探测并 Confirm</text>
+<rect x="390" y="706" width="348" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="564" y="744" font-size="23" font-weight="600" fill="#115f57">事务响应方</text>
+<text text-anchor="middle" x="564" y="773" font-size="21" font-weight="400" fill="#192f47">发出 ConfirmAck 后停止探测</text>
+<path d="M196 790V810H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M564 790V810H380" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+<path d="M380 810v16" stroke="#516c86" stroke-width="2.4" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="70" y="830" width="620" height="84" rx="#115f57" fill="#e6f7f3" stroke="#68baad" stroke-width="1.6"/>
+<text text-anchor="middle" x="380" y="868" font-size="23" font-weight="600" fill="#115f57">双方结束握手</text>
+<text text-anchor="middle" x="380" y="897" font-size="21" font-weight="400" fill="#192f47">清除订阅并排空 replies</text>
+</g>
+</svg>

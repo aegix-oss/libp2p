@@ -2,27 +2,26 @@
 
 M3 在共享 UDP 上完成候选协商、双向验证和通道交付。按 PeerId 管理多条连接时，链接 `P2P::p2p` 并参考 [PeerConn 示例](../examples/peer_conn/main.cc)。要独立持有通道时，链接 `P2P::agent` 并参考 [Agent 示例](../examples/p2p_punch/main.cc)。两者都可包含 `<p2p.h>`。
 
-应用接入可从 [010 PeerConn](analysis/010-peer_conn_cn.md) 开始。排查握手与打洞时，按下表从端口读到通道交付。
+完整路线见 [源码学习目录](analysis/README.md)。如果只需接入应用，可直接看 [013 PeerConn](analysis/013-peer_conn_cn.md)。
 
 ## M3 源码学习顺序
 
-按模块依赖从内向外阅读。先看一个事务如何管理不同来源的套接字、一个候选对如何通过校验，再看信令怎样配对、两个连接分支怎样并发探测，最后沿事务收尾追到应用入口。运行时先协商再验证，阅读时先学会判断单条路径是否可达，便于理解协商后为什么还要探测。
+基础篇按 [000 打洞原理](analysis/000-stun_and_udp_hole_punching_cn.md) → [001 共享 UDP](analysis/001-shared_udp_socket_cn.md) → [002 STUN Binding](analysis/002-stun_cn.md) → [003 NAT 检测](analysis/003-nat_detection_cn.md) 阅读。先弄清单次映射观测，再理解多次观测怎样形成 NAT 分类。
 
-各篇先介绍模块和持有关系，再沿调用链解释源码。代码块按主题节选，省略的上下文可通过源码链接查看。
+进入 M3 后，先掌握端口、校验和信令，再从一条直连路径扩展到多条路径并发，最后看任务如何向上层交付通道。运行时的断点顺序见[完整目录第二遍阅读](analysis/README.md)。
 
 | 顺序 | 源码分析 | 阅读目标 | 框架图与专题图 |
 |---|---|---| --- |
-| 004 | [SocketPool 与候选收集](analysis/004-socket_pool_cn.md) | 区分两个直连 Socket 和独立的映射 Socket，追踪映射、发送缓冲区与关闭事件。 | [框架](analysis/figures/004-socket_pool-architecture.svg) · [端口与候选映射](analysis/figures/004-socket_pool.svg) |
+| 004 | [候选配对与 Socket 管理](analysis/004-candidates_and_sockets_cn.md) | 区分两个直连 Socket 和独立的映射 Socket，追踪映射、发送缓冲区与关闭事件。 | [框架](analysis/figures/004-socket_pool-architecture.svg) · [端口与候选映射](analysis/figures/004-socket_pool.svg) |
 | 005 | [控制报文与 ConnectivityCheck](analysis/005-punch_validator_cn.md) | 逐字节解读 66 字节报文，推演端口变化后的 Ack 校验。 | [框架](analysis/figures/005-punch_validator-architecture.svg) · [双向验证状态](analysis/figures/005-punch_validator.svg) |
-| 006 | [信令协商与双发起仲裁](analysis/006-traversal_signaling_cn.md) | 区分本地 ID 和线上 ID，分析候选配对、授权及重复请求。 | [框架](analysis/figures/006-traversal_signaling-architecture.svg) · [信令分支](analysis/figures/006-traversal_signaling.svg) |
-| 007 | [主动打洞、响应与直连](analysis/007-punch_branches_cn.md) | 跟踪探测组、回复组、监听池和最终确认。 | [框架](analysis/figures/007-punch_branches-architecture.svg) · [任务组生命周期](analysis/figures/007-punch_branches.svg) |
-| 008 | [通道交付、取消与资源排空](analysis/008-traversal_lifecycle_cn.md) | 用 LostConfirm 和 CancelPublish 追踪早到包、一次终态和停机顺序。 | [框架](analysis/figures/008-traversal_lifecycle-architecture.svg) · [发布与回滚](analysis/figures/008-traversal_lifecycle.svg) |
-| 009 | [从 Agent::Connect 到双端收发](analysis/009-agent_cn.md) | 从示例追踪连接受理、状态回调和通道所有权。 | [框架](analysis/figures/009-agent-architecture.svg) · [控制与数据通路](analysis/figures/009-agent.svg) |
-| 010 | [PeerConn 与多对端管理](analysis/010-peer_conn_cn.md) | 区分连接、重连、断开和整机停机。 | [节点架构](figures/architecture_cn.svg) |
-| 011 | [三种打洞算法与多轮尝试](analysis/011-punch_algorithms_cn.md) | 推演端口预测、映射租约、Busy 退避和轮次编号。 | 文内流程图 |
-| 012 | [信令编解码与消息路由](analysis/012-signalling_codec_cn.md) | 区分帧接收、身份检查、入队和应答匹配。 | 文内流程图 |
-
-需要补基础时，可先读 [000 打洞原理](analysis/000-stun_and_udp_hole_punching_cn.md) 和 [001 共享 UDP](analysis/001-shared_udp_socket_cn.md)。想弄清 NAT 分类和单次映射观测的区别，再读 [002 NAT 检测](analysis/002-nat_detection_cn.md) 与 [003 STUN](analysis/003-stun_cn.md)。
+| 006 | [信令编解码与消息路由](analysis/006-signalling_codec_cn.md) | 区分帧接收、身份检查、入队和应答匹配。 | 文内流程图 |
+| 007 | [信令协商与双发起仲裁](analysis/007-traversal_signaling_cn.md) | 区分本地 ID 和线上 ID，分析候选配对、授权及重复请求。 | [框架](analysis/figures/007-traversal_signaling-architecture.svg) · [信令分支](analysis/figures/007-traversal_signaling.svg) |
+| 008 | [单路径直连](analysis/008-direct_connector_cn.md) | 只使用一个 Host 候选，跟踪 Gather、Probe 和双向验证。 | 文内时序图 |
+| 009 | [三种打洞算法与多轮尝试](analysis/009-punch_algorithms_cn.md) | 推演端口预测、映射租约、Busy 退避和轮次编号。 | 文内流程图 |
+| 010 | [主动打洞、响应与直连](analysis/010-punch_branches_cn.md) | 跟踪探测组、回复组、监听池和最终确认。 | [框架](analysis/figures/010-punch_branches-architecture.svg) · [任务组生命周期](analysis/figures/010-punch_branches.svg) |
+| 011 | [通道交付、取消与资源排空](analysis/011-traversal_lifecycle_cn.md) | 用 LostConfirm 和 CancelPublish 追踪早到包、一次终态和停机顺序。 | [框架](analysis/figures/011-traversal_lifecycle-architecture.svg) · [发布与回滚](analysis/figures/011-traversal_lifecycle.svg) |
+| 012 | [从 Agent::Connect 到双端收发](analysis/012-agent_cn.md) | 从示例追踪连接受理、状态回调和通道所有权。 | [框架](analysis/figures/012-agent-architecture.svg) · [控制与数据通路](analysis/figures/012-agent.svg) |
+| 013 | [PeerConn 与多对端管理](analysis/013-peer_conn_cn.md) | 区分连接、重连、断开和整机停机。 | [节点架构](figures/architecture_cn.svg) |
 
 ## 用故障场景串读 M3
 
@@ -30,15 +29,16 @@ M3 在共享 UDP 上完成候选协商、双向验证和通道交付。按 PeerI
 
 | 从现象入手 | 顺着调用链观察 | 测试或推演 |
 |---|---|---|
-| 双方候选编号相同，本地端口编号却不同 | [004](analysis/004-socket_pool_cn.md) 的 AnswerOffer → FindPair → SocketPool::Find | 双栈配对推演，PoolLifecycle |
+| 双方候选编号相同，本地端口编号却不同 | [004](analysis/004-candidates_and_sockets_cn.md) 的 AnswerOffer → FindPair → SocketPool::Find | 双栈配对推演，PoolLifecycle |
 | 已收到首个 Probe，却没有立刻回 Ack | [005](analysis/005-punch_validator_cn.md) 的 Observe → Serve → Activate → OnProbe | 早到包推演，Codec |
-| A 发起连接，B 却先申请监听器 | [006](analysis/006-traversal_signaling_cn.md) 的 Select → AnswerOffer → Receive | ReverseCone |
-| 应答丢失，服务端没有再次分配端口 | [007](analysis/007-punch_branches_cn.md) 的 Receive → IsRetry → Serve | Case::Cone、RequestBoundaries |
-| Agent 已停止，底层端口仍未关闭 | [008](analysis/008-traversal_lifecycle_cn.md) 的 CollectExpired → 通道关闭 → socket_closed | SharedListener |
-| 当前没有活动连接，Connect 仍返回忙 | [009](analysis/009-agent_cn.md) 的 Full → Prune → Run | 历史容量边界推演 |
-| 旧发送任务在重连后才启动 | [010](analysis/010-peer_conn_cn.md) 的 async_send_batch → SendPackets | p2p_peer_conn |
-| pair_id 从 10 变成 18 | [011](analysis/011-punch_algorithms_cn.md) 的 Pair → Index → Attempt | PredictedPaths |
-| 接收帧成功却没有唤醒请求 | [012](analysis/012-signalling_codec_cn.md) 的 ClassifySignal → Deliver | 请求号推演，FrameFailure |
+| 接收帧成功却没有唤醒请求 | [006](analysis/006-signalling_codec_cn.md) 的 ClassifySignal → Deliver | 请求号推演，FrameFailure |
+| A 发起连接，B 却先申请监听器 | [007](analysis/007-traversal_signaling_cn.md) 的 Select → AnswerOffer → Receive | ReverseCone |
+| 收到协商应答，仍然不能发送业务数据 | [008](analysis/008-direct_connector_cn.md) 的 Gather → Probe → verified | Direct、OneWay |
+| pair_id 从 10 变成 18 | [009](analysis/009-punch_algorithms_cn.md) 的 Pair → Index → Attempt | PredictedPaths |
+| 应答丢失，服务端没有再次分配端口 | [010](analysis/010-punch_branches_cn.md) 的 Receive → IsRetry → Serve | Case::Cone、RequestBoundaries |
+| Agent 已停止，底层端口仍未关闭 | [011](analysis/011-traversal_lifecycle_cn.md) 的 CollectExpired → 通道关闭 → socket_closed | SharedListener |
+| 当前没有活动连接，Connect 仍返回忙 | [012](analysis/012-agent_cn.md) 的 Full → Prune → Run | 历史容量边界推演 |
+| 旧发送任务在重连后才启动 | [013](analysis/013-peer_conn_cn.md) 的 async_send_batch → SendPackets | p2p_peer_conn |
 
 ## 构建与运行
 
@@ -72,7 +72,7 @@ ctest --test-dir build -C Debug -R '^(p2p_m3|p2p_peer_conn|p2p_signalling_test)$
 ## 从连接到交付（Agent 接口）
 
 1. 在同一执行器创建 [Agent](../p2p/agent/agent.h)。配置非空 PeerId 和一到两个具体本机 IP。每笔事务使用临时端口。仅启用 Cone 时必须提供本机 IPv4 地址和至少一个已解析的 IPv4 STUN 地址。
-2. 在 `Start` 前注册回调和发送入口。结构化信令可使用 `HandleTraversalMessage`，字节信令使用 `signalling().ReceiveFrame`。两者均需传入认证取得的对端身份。帧发送失败按 `SendId` 关联，见 [012](analysis/012-signalling_codec_cn.md)。未设置 `on_incoming` 时默认拒绝入站，`allow_candidate` 限制探测目标。
+2. 在 `Start` 前注册回调和发送入口。结构化信令可使用 `HandleTraversalMessage`，字节信令使用 `signalling().ReceiveFrame`。两者均需传入认证取得的对端身份。帧发送失败按 `SendId` 关联，见 [006](analysis/006-signalling_codec_cn.md)。未设置 `on_incoming` 时默认拒绝入站，`allow_candidate` 限制探测目标。
 3. `Connect` 同步返回本地事务 ID 或错误。两端同时发起时由 PeerId 字节序较小的一方主导，另一方沿用自己的本地取消 ID。主动取消报告 `kCancelled`，停止时仍在运行的事务报告 `kStopped`。
 4. [NatCollector](../p2p/nat/nat_collector.cc) 使用独立临时端口在后台采样。GetNatInfo 立即返回快照，DetectNat 请求刷新。切网时调用 NotifyNetworkChanged 使旧样本、旧监听器和未交付事务失效。NegotiateTraversal 交换直连候选和能力。两端以相同顺序调用 PunchPolicy::Select，确定打洞主动方。
 5. 直连和普通打洞各自调度重传。普通打洞主动方向对端内置的 `PunchServer` 请求监听端口，然后在自己的新 Socket 上获取映射。每个 `CandidatePair` 的 [ConnectivityCheck](../p2p/core/handshake.cc) 负责生成本方挑战、记录对端地址和校验探测结果。只有收到对端的有效挑战和本方挑战的正确回显，`check.verified()` 才返回 `true`。首次观测到同一 IP 的不同端口时，重新授权并清除旧端口的确认记录。[事务](../p2p/agent/traversal_task.cc) 在 Confirm 或 ConfirmAck 发出前创建路由，保证首批业务包可按预算暂存。确认重传复用已选路径。

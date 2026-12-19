@@ -1,4 +1,8 @@
-# STUN 公网地址探测、NAT 映射与 UDP 打洞原理
+# 000 STUN 公网地址探测、NAT 映射与 UDP 打洞原理
+
+[源码学习目录](README.md) · 下篇 [001 共享 UDP](001-shared_udp_socket_cn.md)
+
+> **本篇先看什么**　只跟踪 A 发给 B 的第一份 UDP 数据报。画出出站前后的源地址，再判断 B 回包时会被哪条过滤规则拦住。
 
 两台设备分别连在不同的家庭路由器后面。它们都能访问公网，也都通过 STUN 查到了自己的公网 IP 和端口。双方交换地址后，第一份 UDP 数据报却可能被丢弃。几毫秒后，向同一个地址再发一份，反而成功了。
 
@@ -371,3 +375,9 @@ ICE 将本地候选与远端候选配对，按优先级安排连通性检查，�
 Bryan Ford, Pyda Srisuresh, Dan Kegel · USENIX 2005
 
 - [论文与下载入口](https://bford.info/pub/net/p2pnat-abs/)
+
+---
+
+**读完自测**　为什么知道公网端口后，双方还要各发一次包？
+
+[源码学习目录](README.md) · 下篇 [001 共享 UDP](001-shared_udp_socket_cn.md)

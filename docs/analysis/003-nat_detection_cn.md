@@ -1,4 +1,8 @@
-# UDP NAT 类型检测源码解析：从单轮证据到最终判定
+# 003 UDP NAT 类型检测源码解析：从单轮证据到最终判定
+
+上篇 [002 STUN Binding](002-stun_cn.md) · [源码学习目录](README.md) · 下篇 [004 候选配对与 Socket 管理](004-candidates_and_sockets_cn.md)
+
+> **本篇先看什么**　先用第 4、5 节比较过滤和映射，再按第 6～8 节合并证据。第一次阅读可暂时跳过跨轮排序和端口预测。
 
 同一台设备连续运行两次，为什么一次得到 `PortRestricted`，另一次只剩 `mapping=EIM filtering=Unknown`？先看过滤复检是否成功，再看本轮的回复来自哪个公网出口。最后读 `Selected round`，它标明程序采用了哪一轮的结论。
 
@@ -435,7 +439,7 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
 }
 ```
 
-默认 `ms=300`，三次响应窗口分别为 300、600、1200 ms。2.1 秒是单笔事务的累计响应等待上限，不包括本地发送和调度时间。整轮可能有多笔串行事务。事件与协程之间的唤醒顺序见 [STUN Binding 源码解析第 5 节](003-stun_cn.md)。
+默认 `ms=300`，三次响应窗口分别为 300、600、1200 ms。2.1 秒是单笔事务的累计响应等待上限，不包括本地发送和调度时间。整轮可能有多笔串行事务。事件与协程之间的唤醒顺序见 [STUN Binding 源码解析第 5 节](002-stun_cn.md)。
 
 | `Bind` 返回值 | 典型原因 | 对过滤测试的影响 |
 |---|---|---|
@@ -1280,7 +1284,7 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
 
 ## 8. 类型判定：`NatInfo::nat_type()` 如何选择返回值
 
-先在 [nat_types.h](../../p2p/nat/nat_types.h) 对照 `NatType`、映射行为和 `NatInfo` 的定义。[nat_detector.h](../../p2p/nat/nat_detector.h) 保留探测、结果和缓存接口。分类结果怎样用于选择打洞角色，见 [006](006-traversal_signaling_cn.md)。
+先在 [nat_types.h](../../p2p/nat/nat_types.h) 对照 `NatType`、映射行为和 `NatInfo` 的定义。[nat_detector.h](../../p2p/nat/nat_detector.h) 保留探测、结果和缓存接口。分类结果怎样用于选择打洞角色，见 [007](007-traversal_signaling_cn.md)。
 
 [PrintSummary](../../examples/nat_detect/main.cc#L272) 打印 `n.Type()` 时，[Type()](../../p2p/nat/nat_detector.cc#L54) 先调用 `nat_type()`，再将枚举转换为字符串。`NatInfo` 没有保存一个需要手动刷新的分类字符串。若程序在 `ApplyExtra` 前后分别调用 `nat_type()`，两次结果可能不同。
 
@@ -1529,3 +1533,9 @@ base::coro::Task<void> InspectNat(p2p::SharedUdpSocket::Ptr socket,
 如需继续使用探测时的端口，保留业务 Socket。demo 在检测结束后释放自己的主 Socket 并等待排空，只留下可打印的值。另开同端口 Socket 并不能保证仍有原来的映射。
 
 [NatCache::Store](../../p2p/nat/nat_detector.h#L20) 保存 `NatInfo` 的副本和 Socket 弱引用。[Lookup](../../p2p/nat/nat_detector.cc#L127) 要求同一个仍存活的对象、相同的非零网络代次、有效映射，以及 `detected_at ≤ now < detected_at + ttl`。时间从采样开始计算。demo 省略 `NetworkId` 使用默认零值，不会让这次结果命中业务缓存。
+
+---
+
+**读完自测**　固定请求目标与改变请求目标分别测到了什么？
+
+上篇 [002 STUN Binding](002-stun_cn.md) · [源码学习目录](README.md) · 下篇 [004 候选配对与 Socket 管理](004-candidates_and_sockets_cn.md)

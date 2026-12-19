@@ -1,18 +1,20 @@
-# 009 从 Agent::Connect 到双端收发
+# 012 从 Agent::Connect 到双端收发
 
-[上篇 008](008-traversal_lifecycle_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 010](010-peer_conn_cn.md)
+上篇 [011 通道交付](011-traversal_lifecycle_cn.md) · [源码学习目录](README.md) · 下篇 [013 PeerConn](013-peer_conn_cn.md)
 
-[双端示例](../../examples/p2p_punch/main.cc) 先释放两个 Agent，再开始业务收发。沿这个顺序，可以区分连接任务、管理器和已交付通道的寿命。按 PeerId 管理多条连接的入口见 [010](010-peer_conn_cn.md)。
+> **本篇先看什么**　把已经读过的 TraversalTask 当作一笔完整事务。沿 Connect、Launch、Run、FinishTask 看管理器如何接纳、统计和停止多笔事务。
 
-## 1. 模块框架
+[双端示例](../../examples/p2p_punch/main.cc) 先释放两个 Agent，再开始业务收发。沿这个顺序，可以区分连接任务、管理器和已交付通道的寿命。按 PeerId 管理多条连接的入口见 [013](013-peer_conn_cn.md)。
 
-![Agent 与管理器](figures/009-agent-architecture.svg)
+## 1. Agent、管理器和通道各自活到什么时候？
+
+![Agent 与管理器](figures/012-agent-architecture.svg)
 
 [Agent](../../p2p/agent/agent.cc) 把 Start、Connect、Cancel 等操作转交给管理器。管理器持有配置、信令端点、监听池、共享预算和活动表。根协程按值持有管理器与任务，业务通道则继续持有获胜 Socket。
 
-## 2. 从受理到能收发
+### 1.1 Connect 返回后，应用手里有什么？
 
-![控制与数据通路](figures/009-agent.svg)
+![控制与数据通路](figures/012-agent.svg)
 
 | 时刻 | 应用拿到了什么 | 此时能做什么 |
 |---|---|---|
@@ -20,13 +22,13 @@
 | `PathReady` | 已预留路由的状态通知 | 在回调内作最后一次取消决定 |
 | `on_traversal_succeeded` | 包含通道的 TraversalResult | 持有通道、启动接收、提交发送 |
 
-## 3. 从调用方进入源码
+## 2. 在一个执行器上启动两个 Agent
 
-[![从 Connect 到结果回调与停机](figures/009-flow.svg)](figures/009-flow.svg)
+[![从 Connect 到结果回调与停机](figures/012-flow.svg)](figures/012-flow.svg)
 
-[查看大图](figures/009-flow.svg)
+[查看大图](figures/012-flow.svg)
 
-### 3.1 在同一执行器上启动两端
+### 2.1 示例如何转交信令并接收连接结果？
 
 [main.cc · L11–51](../../examples/p2p_punch/main.cc#L11-L51)
 
@@ -116,7 +118,7 @@ base::Status TraversalTaskManager::Start() {
 
 即使没有调用 Connect，启用普通打洞且有 IPv4 和 STUN 时也会启动 `RunServer` 驱动监听池。自建 NAT 采集器的启动条件单独检查，已有共享采集器则校验执行器、网络和本地 IP 是否兼容。
 
-### 3.2 Connect 返回前登记了什么
+## 3. Connect 返回前，管理器登记了什么？
 
 [traversal_task_manager.cc · L145–173](../../p2p/agent/traversal_task_manager.cc#L145-L173)
 
@@ -181,7 +183,7 @@ void TraversalTaskManager::Launch(Task task) {
 
 `Launch` 先更新计数和活动表，触发 `on_traversal_started`，再提交根协程。这也是 PeerConn 能在终态到达前创建对端记录的原因。同时发起只替换线上身份，本地取消仍使用返回的 ID。
 
-### 3.3 活动表为空为什么还会忙
+### 3.1 活动表为空，为什么仍然提示忙？
 
 [traversal_task_manager.cc · L266–279](../../p2p/agent/traversal_task_manager.cc#L266-L279)
 
@@ -205,11 +207,11 @@ bool TraversalTaskManager::Full() {
 
 [管理器常量](../../p2p/agent/traversal_task_manager.h#L39-L40) 限制历史容量为 512，记录保存 30 秒。假设 511 条历史尚未过期，另有一笔活动事务，二者之和已经达到上限。该事务结束时从活动表转到历史表，总数仍是 512。即便此时活动数为零，也要等最早记录到期并被 `Prune` 移除。排查时还要检查运行状态、同一 Peer 是否已在活动表、并发上限是否已满。
 
-### 3.4 跟踪成功和失败
+### 3.2 从活动表移除到终态回调
 
-在 [Manager::Run](../../p2p/agent/traversal_task_manager.cc#L422-L445) 的 `co_await task->Run()` 前后观察 `task->published`、`task->error`。管理器完成统计后进入 [Finish](../../p2p/agent/traversal_flow.cc#L397-L418)。成功结果在 `Publish` 移动，失败通过 `on_failed` 通知。回调给出的 ID 和本地 Connect 返回值对应。取消和超时的竞争见 [008](008-traversal_lifecycle_cn.md)。
+在 [Manager::Run](../../p2p/agent/traversal_task_manager.cc#L422-L445) 的 `co_await task->Run()` 前后观察 `task->published`、`task->error`。管理器完成统计后进入 [Finish](../../p2p/agent/traversal_flow.cc#L397-L418)。成功结果在 `Publish` 移动，失败通过 `on_failed` 通知。回调给出的 ID 和本地 Connect 返回值对应。取消和超时的竞争见 [011](011-traversal_lifecycle_cn.md)。
 
-### 3.5 释放 Agent 后继续收发
+## 4. 释放两个 Agent 后，谁继续收发 UDP 数据？
 
 [main.cc · L76–111](../../examples/p2p_punch/main.cc#L76-L111)
 
@@ -265,8 +267,12 @@ coro::Task<void> Run(base::Executor& e, int& exit_code) {
 
 停机时等待两个 Agent 的清理，再释放句柄。成功分支使用此前保存的通道收发，最后先释放通道再等底层关闭。执行器一直保留到最后。`PeerConn` 会在自身停止流程里关闭所管理的通道，不能照搬这种寿命安排。
 
-### 3.6 断点顺序
+### 4.1 用断点核对从受理到收发的顺序
 
 从仓库根目录按 [M3 构建说明](../m3_implementation.md) 构建后运行 `.\build\examples\Debug\p2p_punch_example.exe --debug`。按 `Launch → Select → Execute → Prepare → Finish → Peer::Listen` 跟踪。若协商已结束但未交付，先看 `check.verified()`，再看 `confirmed` 和 `PathReady`，最后检查终态回调是否移动保存了通道。
 
-[上篇 008](008-traversal_lifecycle_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 010](010-peer_conn_cn.md)
+---
+
+**读完自测**　Agent 已释放，为什么示例仍可双向收发？
+
+上篇 [011 通道交付](011-traversal_lifecycle_cn.md) · [源码学习目录](README.md) · 下篇 [013 PeerConn](013-peer_conn_cn.md)

@@ -1,22 +1,20 @@
 # 005 控制报文与 ConnectivityCheck
 
-上篇 [004 SocketPool 与候选收集](004-socket_pool_cn.md) · [M3 学习目录](../m3_implementation.md) · 下篇 [006 信令协商与双发起仲裁](006-traversal_signaling_cn.md)
+上篇 [004 候选配对与 Socket 管理](004-candidates_and_sockets_cn.md) · [源码学习目录](README.md) · 下篇 [006 信令收发](006-signalling_codec_cn.md)
+
+> **本篇先看什么**　先读第 3 节的 Start 和第 6 节的 OnProbe、OnAck，跟着第 6.1 节手算一次端口变化。再回到第 4、5 节看编解码和分发，性能实验留到第二遍。
 
 给同一个校验器先送入正确 Ack，再送入有效 Probe，`verified()` 一定为真吗？如果第二个包来自同一 IP 的另一个端口，答案会变化。读完这一例，就能区分报文格式正确、事务匹配和双向验证完成这三个条件。
 
-## 1. 模块框架
+## 1. 共享端口收到一份报文，谁来处理？
 
 ![报文归属和双向证据分开判断](figures/005-punch_validator-architecture.svg)
 
 [TraversalTask::Subscribe](../../p2p/agent/traversal_task.cc) 是调用入口。[编解码器](../../p2p/core/handshake.cc)和[校验器](../../p2p/core/handshake.cc) 分别回答“这些字节是否合法”和“这条路径的证据是否充分”。接收回调负责判断当前事务是否应处理这份数据。
 
-## 2. 设计原理与核心职责
-
-### 报文归属和双向证据分开判断
-
 一个共享监听端口可能对应多个 Peer。按事务筛选要先于状态修改。即使报文长度、魔数和事务都匹配，也必须检查会话令牌、候选编号和实际 Socket，才能更新该候选自己的校验器。
 
-### 用两个独立条件解释四种状态
+## 2. 为什么收到 Ack 还不能证明双向可达？
 
 ![双向验证是一组关于同一地址的证据](figures/005-punch_validator.svg)
 
@@ -24,13 +22,13 @@
 
 如果只设计一个线性枚举，例如“已发 Probe → 已收 Probe → 已收 Ack”，就要额外处理 Ack 先到、对端 Probe 重发及端口发生变化。当前实现把“收到的对端挑战”存为可空值，把“本地挑战被正确回显”存为布尔值。两个字段能分别更新，也能在地址改变时只撤销失效的那一份。
 
-### 模块职责
+### 2.1 每个候选对要保存哪些证据？
 
 每个候选对都有独立的 `ConnectivityCheck`。它记录本地发出的挑战值、收到的对端挑战值，以及本地挑战是否被正确回显。调用方将已解码的报文交给它，读取 `verified()` 和 `peer()` 来判断这条路径是否可供选路。
 
 例如，先从端口 5000 收到正确 Ack，又从端口 5001 收到首个有效 Probe。此时应向 5001 回复，但还需要从 5001 再收到正确 Ack。这个例子说明，校验时必须同时考虑报文内容和来源。下面先划清各层检查的职责。
 
-### 从接收入口区分三层检查
+### 2.2 从报文格式到双向可达，要过哪三层检查？
 
 | 顺序 | 代码 | 判定范围 |
 |---|---|---|
@@ -40,15 +38,11 @@
 
 编解码函数与校验类位于同一个 [Handshake 模块](../../p2p/core/handshake.h)。每个候选对通过 `pair.check` 保存自己的 `ConnectivityCheck`。它从调用者接收已解码的地址和挑战值，无需持有 Socket 或事务 ID。测试可以直接构造输入，无需启动网络线程。
 
-## 3. 从调用方进入源码
-
-### 调用流程
-
 [![一份 UDP 报文能否推进握手](figures/005-flow.svg)](figures/005-flow.svg)
 
 [查看大图](figures/005-flow.svg)
 
-### 3.1 谁给校验器提供初始地址
+## 3. 校验器如何得到初始地址和本地挑战值？
 
 先看直连分支。映射分支在 TraversalTask::Activate 中初始化校验器。直连从响应方收到协商请求开始。假设 A 通告了一个候选，B 在 `AnswerOffer` 中找到兼容的本地候选。B 需要把 A 的地址交给这对候选自己的校验器，成功后才把本地地址写入应答。
 
@@ -118,7 +112,9 @@ base::Status ConnectivityCheck::Start(base::SocketAddress expected) {
 
 `peer_` 起初来自信令，`challenge_` 是本方新生成的随机值。`received_` 保存对端第一次有效的挑战，`acknowledged_` 表示对端正确回显过本方的挑战。头文件中 `verified()` 的条件是 `received_ && acknowledged_`。
 
-### 3.2 Probe 怎样把本地挑战值送到对端
+## 4. 一份 66 字节的 Probe 如何编码和解码？
+
+### 4.1 从挑战值到报文字节
 
 [TraversalTask::Probe](../../p2p/agent/traversal_task.cc) 从 `pair.check.challenge()` 取出刚才生成的 X，交给 `Send`。同一轮重试仍用 X，因此迟到的 Ack 也可以参与本轮验证。
 
@@ -190,7 +186,7 @@ HandshakeBytes EncodeHandshakePacket(const HandshakePacket& p) {
 
 `DecodeHandshakePacket` 在读取固定偏移前先检查长度与 Magic，再检查版本、类型、保留位和声明长度，最后拒绝全零的事务、令牌、值或零编号。示例中的 `HandshakeBytes b{}` 很关键，保留位和长度高字节依赖零初始化。
 
-#### 解码器的检查顺序也是内存访问顺序
+### 4.2 解码时为什么先检查长度和魔数？
 
 [handshake.cc](../../p2p/core/handshake.cc)
 
@@ -233,7 +229,7 @@ bool IsHandshakePacket(base::ConstBuffer b) {
 
 以长度 5 的输入为例，`IsHandshakePacket` 的第一项就为假。短路求值同时避免比较不完整的 Magic 和读取 `b[5]`。长度 66 且 Magic 正确的输入会继续检查头部；若 `b[7]` 被置 1，`DecodeHandshakePacket` 返回空值，但入口已将这批字节认作保留格式。这个差异决定它会不会继续流向通道路由。
 
-### 3.3 共享套接字收到报文后，HandleHandshakePacket 如何找到校验器
+## 5. 共享端口如何找到这份 Probe 对应的候选？
 
 [TraversalTask::Subscribe 注册的回调](../../p2p/agent/traversal_task.cc) 把本地套接字编号和刚收到的数据报一起传给 `HandleHandshakePacket`。这里有两个不同的问题。分发器需要知道这个包是否已经被消费，校验器需要知道它能否作为双向可达的证据。
 
@@ -295,7 +291,7 @@ inline bool MatchesHandshakeTransaction(base::ConstBuffer bytes,
 
 收到有效控制包还需找到已启用的候选，实际收包 Socket 必须等于该候选登记的 Socket。选定路径后，同一事务其他候选上的控制包会被忽略。即使两条候选复用了同一端口，也不能互换挑战。
 
-#### 如何测量事务预筛选的收益
+### 5.1 性能实验：提前比较事务号能节省多少 CPU 周期？
 
 本机 Windows x64，MSVC 19.44，使用 `/O2`。固定一份合法的 66 字节 Probe，构造 N 个不同的事务号，目标事务排在最后。保持编解码器独立编译，用 QueryThreadCycleTime 记录当前线程消耗的周期，每组交替运行两条路径 9 轮，每轮 20 万次。下表列出三次独立运行各自中位数的范围。
 
@@ -325,7 +321,7 @@ unsigned dispatch(base::ConstBuffer bytes, const TransactionId* ids, int count) 
 
 这是固定输入、最后一项命中的筛选实验。它不包括系统收包、弱引用、授权、网络等待和业务数据处理。实际负载中若大多为单事务或第一个处理器就命中，可节省的重复解码很少。不能把上表的比例直接换算为整个进程的 CPU 占用降幅。
 
-#### 报文已经到达，候选对却还没创建
+### 5.2 如果 Probe 比反向请求先到，谁记下来源端口？
 
 [PunchClient::Attempt](../../p2p/punch/punch_client.cc) 先发 UDP Probe，再请求对端反向探测。两次发送经过不同通道。假设响应端已回复 `ListenerSelected`，接下来 UDP 先到，`SendPunchPacketCone` 仍在路上。响应端知道自己的监听端口，却还没有从这次请求拿到获准的反向目标。
 
@@ -383,7 +379,7 @@ coro::Task<Reason> PunchServer::Serve(PunchContext& punch, PunchInbox& inbox) {
 
 [Serve](../../p2p/punch/punch_server.cc) 从 `inbox.target` 取出反向请求对应的地址。只有同 IP 且获准的观测地址才会覆盖它，随后还会检查最终目标。调试时依次看 `inbox.target.address`、`inbox.observed` 和 `pair.check.peer()`。[Activate](../../p2p/agent/traversal_task.cc#L248-L267) 重新启动校验，首包只帮助确定目标，后续仍需收到有效 Probe 和 Ack。
 
-### 3.4 HandleHandshakePacket 如何使用 OnProbe 和 OnAck 的结果
+## 6. Probe 和 Ack 到达顺序不同，校验状态怎么变？
 
 [traversal_task.cc](../../p2p/agent/traversal_task.cc)
 
@@ -470,7 +466,7 @@ void ConnectivityCheck::OnAck(base::SocketAddress from, Challenge echo) {
 
 `OnAck` 只在来源等于当前 `peer_` 且回显正确时置位。错误 Ack 不会把此前的成功记录清零。真正会使旧确认失效的是首次有效 Probe 揭示了一个不同端口。
 
-### 3.5 用 Codec 测试重放一次端口变化
+### 6.1 用 Codec 重放端口从 2000 变到 2001 的过程
 
 下面重放 `Codec()` 的后半段。令 X 为本地随机挑战，Y 为对端挑战。初始地址 A 为 `127.0.0.1:2000`，实际来源 B 为 `127.0.0.1:2001`。假定上层已授权 B。
 
@@ -487,14 +483,16 @@ void ConnectivityCheck::OnAck(base::SocketAddress from, Challenge echo) {
 
 第 4 步是关键。若沿用第 2 步的 Ack，就会把两个端口上的观测拼成同一条可达路径。实现要求 B 重新回显 X。第 8 步的 Probe 被拒绝，但已验证的 B 不受影响。
 
-### 3.6 Confirm 如何使用 verified() 的结果
+## 7. verified() 已经为真，为什么还要 Confirm？
 
 [Confirm 的选路循环](../../p2p/agent/traversal_task.cc) 被唤醒后重新遍历候选。只有 `pair.check.verified()` 成立，才会尝试 `Prepare(i, nonce)`。事件本身没有记录触发它的候选下标。
 
-单个校验器能回答本端是否拿到了足够的双向探测证据。它不知道对端最终选择的候选，也不知道本地路由能否创建。[007 并发打洞](007-punch_branches_cn.md) 中的 `Prepare`、`Confirm` 和 `ConfirmAck` 才处理这两件事。
+单个校验器能回答本端是否拿到了足够的双向探测证据。它不知道对端最终选择的候选，也不知道本地路由能否创建。[010 并发打洞](010-punch_branches_cn.md) 中的 `Prepare`、`Confirm` 和 `ConfirmAck` 才处理这两件事。
 
 若 `WrongToken` 测试超时，先在 `HandleHandshakePacket` 的事务检查处断下；此时很可能根本没有进入 `OnProbe`。若 `OneWay` 测试超时，分开观察两端的 `received_` 和 `acknowledged_`。这两种失败在业务层可能同样表现为 `kTimeout`，断点位置却不同。
 
 ---
 
-上篇 [004 SocketPool 与候选收集](004-socket_pool_cn.md) · [M3 学习目录](../m3_implementation.md) · 下篇 [006 信令协商与双发起仲裁](006-traversal_signaling_cn.md)
+**读完自测**　旧端口的 Ack 能否和新端口的 Probe 合并成双向证据？
+
+上篇 [004 候选配对与 Socket 管理](004-candidates_and_sockets_cn.md) · [源码学习目录](README.md) · 下篇 [006 信令收发](006-signalling_codec_cn.md)

@@ -34,7 +34,7 @@
 
 | 范围 | 可核对的实现或设计 |
 |---|---|
-| 已实现 | [通道与共享 IO](analysis/001-shared_udp_socket_cn.md)、[STUN 事务及服务端](analysis/003-stun_cn.md)、[NAT 检测](analysis/002-nat_detection_cn.md) |
+| 已实现 | [通道与共享 IO](analysis/001-shared_udp_socket_cn.md)、[STUN 事务及服务端](analysis/002-stun_cn.md)、[NAT 检测](analysis/003-nat_detection_cn.md) |
 | M3 已实现 | Agent、候选池、Direct 与 Cone、路径确认及通道交付。图中的后续策略仍属目标架构 |
 | M3.7～M3.14 本机实现 | [执行层架构](#punch-architecture)、[NAT 策略](#easytier-policy)、[协程约定](#coroutine-execution) 已落地。[三种打洞时序](#punch-sequences) 目前执行 C，S 和 E 保留给 M4。验收范围见 [M3 接入说明](m3_implementation.md) |
 | M4 及后续 | P7～P8 实现单对称与双可预测对称打洞，P9～P10 验证发布与性能 |
@@ -452,7 +452,7 @@ SocketOptions 中 max_pending_send_batches、max_pending_send_bytes、receive_bu
 | 本地失败 | 参数、随机数或收发失败返回空结果，`timeout` 为假 |
 | 响应窗口耗尽 | 同一 ID 最多发送三次。每次发送完成后默认等待 300、600、1200 ms，全部耗尽才置 `timeout` |
 
-事务只用一个 `coro::Event` 记录接收完成状态。回调先保存结果，再调用 `ready.trigger()`。协程在发送完成后以及 `anyOf` 等待结束后检查 `ready.triggered()`，兼顾早到响应和超时重传。详见 [Binding 源码解析](analysis/003-stun_cn.md)。
+事务只用一个 `coro::Event` 记录接收完成状态。回调先保存结果，再调用 `ready.trigger()`。协程在发送完成后以及 `anyOf` 等待结束后检查 `ready.triggered()`，兼顾早到响应和超时重传。详见 [Binding 源码解析](analysis/002-stun_cn.md)。
 
 [StunServer](../p2p/stun/stun_server.cc) 支持同一执行器上的一个或四个 UDP Socket。四个 Socket 按 A:p、A:q、B:p、B:q 排列。成功响应包含明文和 XOR 映射以及 `RESPONSE-ORIGIN`，四 Socket 模式额外返回 `OTHER-ADDRESS`。`advertised` 指定通告地址，部署方负责保证实际公网来源一致。
 
@@ -483,7 +483,7 @@ StunInfo 保存 host 与 port（默认 3478），不是 NAT 检测结果。host 
 | `allocation.kind`、`allocation.stride`、`allocation.confidence` | 记录端口分配模式、步长与置信度 |
 | `network`、`detected_at` | 记录网络代次和检测开始时间，供缓存校验 |
 
-主探测在同一 Socket 上先完成所有目标的过滤测试，再主动访问备用端点测试映射。多目标重载在确认目的相关、至少两个主目标有效且本地为 IPv4 时，尝试用第二个 Socket 补测端口方向。`extra_target` 和 `extra_binding` 单独保存最后一次尝试，补测可以修正 `nat_info.allocation`，不替换主映射，也不增加主目标或来源计数。补测只使用临时 Socket 做 Binding，保存关闭事件并等待其排空。详见 [NAT 检测源码解析](analysis/002-nat_detection_cn.md)。
+主探测在同一 Socket 上先完成所有目标的过滤测试，再主动访问备用端点测试映射。多目标重载在确认目的相关、至少两个主目标有效且本地为 IPv4 时，尝试用第二个 Socket 补测端口方向。`extra_target` 和 `extra_binding` 单独保存最后一次尝试，补测可以修正 `nat_info.allocation`，不替换主映射，也不增加主目标或来源计数。补测只使用临时 Socket 做 Binding，保存关闭事件并等待其排空。详见 [NAT 检测源码解析](analysis/003-nat_detection_cn.md)。
 
 只有换源超时才进入下一项过滤测试，协议错误不能当作 NAT 拦截。两次换源都超时后仍须复查原映射。证据不足时保留 Unknown。`NatCache::Lookup` 要求原 Socket 仍存活且对象相同、网络代次相同且非零、TTL 未到期。调用方负责提供最新网络代次。
 
@@ -816,7 +816,7 @@ S 和 E 的候选池先按事务与本轮授权关联观测。实际命中后再
 
 安全随机数使用系统能力，例如 Windows BCryptGenRandom、Linux getrandom 等；不依赖 SSL 库。随机 Token 不是密码学身份认证，也不保护对抗在途攻击；外部必须提供经过认证的信令及真正的业务握手。可选的报文验证回调可调用外部已有安全能力，核心自身不实现密码学算法。未授权来源不应触发大流量回复；限制候选、通道、包速率、重试和资源上限。STUN MVP 仅支持无需认证的 Binding Discovery；MESSAGE-INTEGRITY 等能力可由外部扩展接口提供。
 
-[handshake.cc](../p2p/core/handshake.cc) 负责 UDP 握手报文编解码和挑战校验，[messages.h](../p2p/signalling/messages.h) 定义信令负载。当前方法和执行范围见 [三种打洞算法与多轮尝试](analysis/011-punch_algorithms_cn.md)。
+[handshake.cc](../p2p/core/handshake.cc) 负责 UDP 握手报文编解码和挑战校验，[messages.h](../p2p/signalling/messages.h) 定义信令负载。当前方法和执行范围见 [三种打洞算法与多轮尝试](analysis/009-punch_algorithms_cn.md)。
 
 ## 9. 公开控制 API、运行时与工程接入
 

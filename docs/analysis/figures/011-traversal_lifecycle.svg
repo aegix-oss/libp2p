@@ -12,7 +12,7 @@
 <rect width="1080" height="686" fill="#fff"/>
 <g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="24" y="18" width="92" height="40" rx="12" fill="#244E9B" stroke="none" stroke-width="1.5"/>
-<text x="70" y="45" font-size="21" font-weight="700" fill="white" text-anchor="middle">M3 · 08</text>
+<text x="70" y="45" font-size="21" font-weight="700" fill="white" text-anchor="middle">M3 · 11</text>
 <text x="138" y="48" fill="#244E9B" font-size="28" font-weight="700" text-anchor="start">从路由预留到通道交付</text>
 <rect x="29" y="90" width="270" height="82" rx="12" fill="#EDF3FF" stroke="#244E9B" stroke-width="1.5"/>
 <text x="164" y="122" fill="#244E9B" font-size="22" font-weight="650" text-anchor="middle">Prepare</text>

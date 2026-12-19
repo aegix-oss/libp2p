@@ -1,18 +1,20 @@
-# 006 从 NAT 快照到穿透角色协商
+# 007 从 NAT 快照到穿透角色协商
 
-[上篇 005](005-punch_validator_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 007](007-punch_branches_cn.md)
+上篇 [006 信令收发](006-signalling_codec_cn.md) · [源码学习目录](README.md) · 下篇 [008 单路径直连](008-direct_connector_cn.md)
+
+> **本篇先看什么**　先固定 A 发起、B 响应，使用两份 NAT 快照算出谁申请监听器。算通一次后再加入同时发起和反向请求早到。
 
 A 发起连接，为什么可能由 B 请求监听器？沿一次 `NegotiateTraversal` 区分事务发起方、打洞主动方和最终确认方。
 
-## 1. 模块框架
+## 1. 事务发起方与打洞主动方
 
-![信令分层](figures/006-traversal_signaling-architecture.svg)
+![信令分层](figures/007-traversal_signaling-architecture.svg)
 
-[管理器](../../p2p/agent/traversal_task_manager.cc#L300-L418) 负责入站准入、重复请求和同时发起仲裁。[TraversalTask](../../p2p/agent/traversal_flow.cc) 绑定线上身份，交换候选与能力。[PunchPolicy](../../p2p/punch/punch_policy.cc) 使用两端输入计算同一决策。[信令层](012-signalling_codec_cn.md) 负责消息交付与请求等待。
+[管理器](../../p2p/agent/traversal_task_manager.cc#L300-L418) 负责入站准入、重复请求和同时发起仲裁。[TraversalTask](../../p2p/agent/traversal_flow.cc) 绑定线上身份，交换候选与能力。[PunchPolicy](../../p2p/punch/punch_policy.cc) 使用两端输入计算同一决策。[信令层](006-signalling_codec_cn.md) 负责消息交付与请求等待。
 
-## 2. 两种角色与两套编号
+### 1.1 A 发起连接，为什么由 B 申请监听器？
 
-![反向打洞示例](figures/006-traversal_signaling.svg)
+![反向打洞示例](figures/007-traversal_signaling.svg)
 
 | 字段 | 用途 | 双方同时发起时 |
 |---|---|---|
@@ -21,13 +23,13 @@ A 发起连接，为什么可能由 B 请求监听器？沿一次 `NegotiateTrav
 | `initiator` | 发送协商请求，最终发送 Confirm | 双方仍可切换时，PeerId 字节序较小者保留发起角色 |
 | `decision.active_peer` | 发起监听选择和反向请求 | 由双方 NAT、能力及策略计算 |
 
-## 3. 从调用方进入源码
+## 2. 从协商请求到双方选出主动端
 
-[![从协商请求到双方决策一致](figures/006-flow.svg)](figures/006-flow.svg)
+[![从协商请求到双方决策一致](figures/007-flow.svg)](figures/007-flow.svg)
 
-[查看大图](figures/006-flow.svg)
+[查看大图](figures/007-flow.svg)
 
-### 3.1 为什么连接不等待后台采样
+### 2.1 NAT 检测未完成时，用什么信息协商？
 
 [traversal_flow.cc · L258–334](../../p2p/agent/traversal_flow.cc#L258-L334)
 
@@ -69,9 +71,9 @@ coro::Task<void> TraversalTask::Execute(coro::TaskGroup& replies) {
 }
 ```
 
-[采集器](../../p2p/nat/nat_collector.cc) 独立运行。执行器、网络和 IPv4 匹配时读取一次快照，映射缺失就请求刷新。本次仍可带 `Unknown` 协商。`mapped` 表示具备映射探测条件，和是否已有 NAT 结果分开判断。多轮能力另由 `supports_multi_round(peer)` 在协商前确定，见 [011](011-punch_algorithms_cn.md)。
+[采集器](../../p2p/nat/nat_collector.cc) 独立运行。执行器、网络和 IPv4 匹配时读取一次快照，映射缺失就请求刷新。本次仍可带 `Unknown` 协商。`mapped` 表示具备映射探测条件，和是否已有 NAT 结果分开判断。多轮能力另由 `supports_multi_round(peer)` 在协商前确定，见 [009](009-punch_algorithms_cn.md)。
 
-### 3.2 从决策表追到实际执行
+### 2.2 PunchPolicy 如何比较正向和反向两种选择？
 
 [Method](../../p2p/punch/punch_policy.cc) 计算单向资格。下表是允许对称策略时的理论结果。C 表示普通打洞，S 表示单侧对称，E 表示双 EasySym。行是本端，列是对端。
 
@@ -130,7 +132,7 @@ PunchDecision PunchPolicy::Select(PeerId initiator,
 
 以 [ReverseCone](../../tests/m3.cc#L730) 对应的方向问题为例，设 A 为 Open，B 为 Unknown。A → B 无资格，B → A 在检查远端 Open 之前命中本端 Unknown 分支。双方都支持普通打洞时，B 请求 A 的监听器，最终仍由 A 发送 Confirm。再把 A、B 都换成 EasySym，若未同时开启双端专项能力，禁用对称策略后可能只剩直连。
 
-### 3.3 为什么要检查整份应答
+## 3. 发起方为什么要重新计算应答中的决策？
 
 [traversal_flow.cc · L115–193](../../p2p/agent/traversal_flow.cc#L115-L193)
 
@@ -180,7 +182,7 @@ coro::Task<void> TraversalTask::SendOffer() {
 
 `remote_nat` 提示只用于预测和对比。`direct_candidates` 在有效期内可以调整两个已有候选的优先级。两者都不能让未协商的地址直接进入探测。
 
-### 3.4 两端同时 Connect 如何收敛
+## 4. 两端同时调用 Connect 时的角色仲裁
 
 假设 A 的 PeerId 更小，两端都在等自己发出的协商请求。A 忽略 B 的竞争请求，容量允许时记录其线上 ID。B 通过入站授权后改为响应方，替换 `wire` 和 `token`，调用 `Interrupt` 唤醒旧等待。
 
@@ -215,7 +217,7 @@ coro::Task<void> TraversalTask::Negotiate() {
 
 B 从 `SendOffer` 返回时会看到 `initiator` 已改变，重新绑定后才应答。已经协商完成的任务不会再次切换。对于同一请求的重传，`Select` 比较线上 ID、令牌和原始载荷，已有应答时重放，尚未完成时继续等原任务。
 
-### 3.5 反向请求早于应答怎么办
+## 5. 反向监听请求先于协商应答到达，怎么办？
 
 [traversal_flow.cc · L80–92](../../p2p/agent/traversal_flow.cc#L80-L92)
 
@@ -242,4 +244,8 @@ bool TraversalTask::Receive(SignalRoute route, TraversalMessage m) {
 
 若 B 主动申请监听器的消息先到 A，A 还没有 `negotiated`，就不会把请求交给 Connector。B 的 `async_request` 仍可按原编号重发。A 完成协商后还要确认主动方确为 B。对照 [Policy、ReverseCone、RequestBoundaries](../../tests/m3.cc) 区分策略选择、重传和参数校验。
 
-[上篇 005](005-punch_validator_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 007](007-punch_branches_cn.md)
+---
+
+**读完自测**　B 主动打洞时，最后由谁发送 Confirm？
+
+上篇 [006 信令收发](006-signalling_codec_cn.md) · [源码学习目录](README.md) · 下篇 [008 单路径直连](008-direct_connector_cn.md)

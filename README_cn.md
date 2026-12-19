@@ -45,13 +45,13 @@
 | 业务数据 | `Send`、`SendBatch`、`async_send_batch` 按 PeerId 发送。发送完成前保持载荷有效。`on_receive` 中的视图只在回调内有效 |
 | 可执行的连接方式 | `Direct` 支持 IPv4 和 IPv6。IPv4 打洞支持 `ConeToCone`、`SymToCone` 和 `EasySymToEasySym` |
 
-应用负责信令传输、身份认证和业务数据加密。已有结构化接口由应用序列化。也可通过 `conn->signalling().SetFrameSender(...)` 和 `ReceiveFrame(...)` 使用内置字节编解码。接收时传入从认证通路取得的对端身份。会话令牌只用于关联信令和 UDP 报文。详见[PeerConn 接入](docs/analysis/010-peer_conn_cn.md)和[信令编解码与路由](docs/analysis/012-signalling_codec_cn.md)。
+应用负责信令传输、身份认证和业务数据加密。已有结构化接口由应用序列化。也可通过 `conn->signalling().SetFrameSender(...)` 和 `ReceiveFrame(...)` 使用内置字节编解码。接收时传入从认证通路取得的对端身份。会话令牌只用于关联信令和 UDP 报文。详见[PeerConn 接入](docs/analysis/013-peer_conn_cn.md)和[信令编解码与路由](docs/analysis/006-signalling_codec_cn.md)。
 
 单侧对称优先使用实际观察到的对端地址。端口有明确趋势时可预测相邻端口，双侧预测需要双方都具备方向证据。未实现生日悖论算法，双侧严格随机映射可能无法直连。
 
 每次连接由独立的 [PunchConnector](p2p/punch/punch_connector.cc) 协调主动和被动流程。同一 Agent 的对称尝试互斥，直连和普通打洞可以并行。三种方法的双方计算集中在 [algorithms](p2p/punch/algorithms)。
 
-默认保留单轮对称尝试。只有应用通过可信信令确认双方支持多轮扩展后，才应让 `Config::supports_multi_round(peer)` 在两端返回 true。每次最多三轮，分别使用新 Socket，并共享总截止时间。`Config::lookup_port_mapping` 可返回应用为指定本地 UDP 地址维护的有效映射和单调时钟到期时间。没有有效租约就回退到 STUN。详见[三种打洞算法与多轮尝试](docs/analysis/011-punch_algorithms_cn.md)。
+默认保留单轮对称尝试。只有应用通过可信信令确认双方支持多轮扩展后，才应让 `Config::supports_multi_round(peer)` 在两端返回 true。每次最多三轮，分别使用新 Socket，并共享总截止时间。`Config::lookup_port_mapping` 可返回应用为指定本地 UDP 地址维护的有效映射和单调时钟到期时间。没有有效租约就回退到 STUN。详见[三种打洞算法与多轮尝试](docs/analysis/009-punch_algorithms_cn.md)。
 
 ## 主动建连时序
 
@@ -279,4 +279,4 @@ cmake -S . -B build-offline -DFETCHCONTENT_SOURCE_DIR_BASE=/path/to/base -DFETCH
 
 ## 延伸阅读
 
-[公共头文件](p2p.h) · [测试用例](tests/) · [设计方案](docs/libp2p_design.md) · [实施计划](docs/libp2p_implementation_plan.md) · [接入说明与源码分析目录](docs/m3_implementation.md)
+[公共头文件](p2p.h) · [测试用例](tests/) · [设计方案](docs/libp2p_design.md) · [实施计划](docs/libp2p_implementation_plan.md) · [接入说明](docs/m3_implementation.md) · [源码学习目录](docs/analysis/README.md)

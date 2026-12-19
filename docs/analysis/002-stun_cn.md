@@ -1,4 +1,8 @@
-# STUN Binding 源码解析：从 UDP 报文到协程返回
+# 002 STUN Binding 源码解析：从 UDP 报文到协程返回
+
+上篇 [001 共享 UDP](001-shared_udp_socket_cn.md) · [源码学习目录](README.md) · 下篇 [003 NAT 检测](003-nat_detection_cn.md)
+
+> **本篇先看什么**　固定一个 Socket、一个目标和一个事务 ID，先跟一次普通 Binding。看懂请求编码和回复匹配后，再读换源与重传。
 
 客户端把请求发给 `192.0.2.1:3478`，却只接受 `192.0.2.2:3479` 的回复。服务端为什么知道该用哪个端口发包？两个客户端事务共用一个 Socket 时，谁来取走这个回复？如果收到的包能成功解码，为什么 `Bind()` 仍会超时？
 
@@ -785,4 +789,10 @@ transactions=500 failed=0 retries=1
 3. 在 [响应匹配](../../p2p/stun/stun.cc#L51-L68) 核对 12 字节 ID。成功还要检查实际来源、可选的 `origin` 和映射地址族。若是错误响应，查看 `reply.error`。
 4. 在 [发送和等待](../../p2p/stun/stun.cc#L79-L99) 检查 `sent.status` 和 `result->ready.triggered()`。若能同时查看服务端，结合 [请求准入](../../p2p/stun/stun_server.cc#L100-L126) 和 [发送状态](../../p2p/stun/stun_server.cc#L69-L98) 区分限流、长度超限与发送失败。
 
-进一步阅读可按问题选择入口。共享端口如何按优先级分发见 [SharedUdpSocket 源码解析](001-shared_udp_socket_cn.md)，多次 Binding 如何形成 NAT 分类见 [UDP NAT 类型检测源码解析](002-nat_detection_cn.md)，映射与过滤的基础概念见 [STUN 地址探测与 UDP 打洞原理](000-stun_and_udp_hole_punching_cn.md)。
+进一步阅读可按问题选择入口。共享端口如何按优先级分发见 [SharedUdpSocket 源码解析](001-shared_udp_socket_cn.md)，多次 Binding 如何形成 NAT 分类见 [UDP NAT 类型检测源码解析](003-nat_detection_cn.md)，映射与过滤的基础概念见 [STUN 地址探测与 UDP 打洞原理](000-stun_and_udp_hole_punching_cn.md)。
+
+---
+
+**读完自测**　这次观测得到哪个公网地址？为什么还不能据此判定 NAT 类型？
+
+上篇 [001 共享 UDP](001-shared_udp_socket_cn.md) · [源码学习目录](README.md) · 下篇 [003 NAT 检测](003-nat_detection_cn.md)

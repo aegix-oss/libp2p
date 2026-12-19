@@ -1,4 +1,8 @@
-# SharedUdpSocket 源码与原理分析
+# 001 SharedUdpSocket 源码与原理分析
+
+上篇 [000 打洞原理](000-stun_and_udp_hole_punching_cn.md) · [源码学习目录](README.md) · 下篇 [002 STUN Binding](002-stun_cn.md)
+
+> **本篇先看什么**　先读第 1～4 节和第 6 节，跟一份 STUN 回复从收包入口走到订阅回调。通道暂存、发送队列和性能基准可以第二遍再看。
 
 同一个 UDP 端口上，STUN 事务 A、B 正在等同一台服务器的响应，业务通道 C 正在接收另一个对端的数据。假设 B 的响应先到，下一份就是业务包。为什么响应不会交给 A，业务包又不会被 STUN 截走？
 
@@ -594,7 +598,7 @@ void ExampleSubscription(SharedUdpSocket::Ptr io,
 
 ## 5. 业务通道如何按地址对注册？
 
-通道使用的 `Address` 别名统一定义在 [core/address.h](../../p2p/core/address.h)。从穿透流程进入时，[Prepare](../../p2p/agent/traversal_task.cc#L304-L325) 将实际绑定的本地地址和已验证的对端地址传给 `TransportChannel::Create`。这一步在交付前发生，早到包的处理见 [008](008-traversal_lifecycle_cn.md)。
+通道使用的 `Address` 别名统一定义在 [core/address.h](../../p2p/core/address.h)。从穿透流程进入时，[Prepare](../../p2p/agent/traversal_task.cc#L304-L325) 将实际绑定的本地地址和已验证的对端地址传给 `TransportChannel::Create`。这一步在交付前发生，早到包的处理见 [011](011-traversal_lifecycle_cn.md)。
 
 ### 5.1 一个地址对只对应一条通道
 
@@ -1798,3 +1802,9 @@ ctest -C Release -R "^p2p_socket_dispatch$" --output-on-failure
 | 早到包入队与回放 | 199.71 | 138.10 | 按需成倍扩容，移动游标取包 |
 
 发送测试每种批量校验 200 万个描述符，不提交到底层网络。早到包测试重复创建和销毁通道 2,000 次，每次缓存并回放 64 个 256 字节的数据报，包含通道创建、订阅和释放成本。整套基准的进程 CPU 时间中位数从 250 毫秒降至 156.25 毫秒，下降 37.5%。两节工作量不同，不能跨表直接比较 CPU 时间。
+
+---
+
+**读完自测**　两个请求共用一个端口，第一位处理器返回 false 后谁继续检查？
+
+上篇 [000 打洞原理](000-stun_and_udp_hole_punching_cn.md) · [源码学习目录](README.md) · 下篇 [002 STUN Binding](002-stun_cn.md)

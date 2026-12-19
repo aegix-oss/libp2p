@@ -2,7 +2,7 @@
 <title id="title">PunchSignaling · 快照、决策和请求关联的边界</title>
 <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#16334c}.t{font-size:20px;font-weight:bold;text-anchor:middle}.s{font-size:16px;text-anchor:middle;fill:#34536d}.link{stroke:#698299;stroke-width:2;fill:none}</style>
 <rect width="1100" height="560" fill="#f8fafc" rx="18"/>
-<text x="42" y="51" font-size="26" font-weight="bold">06　PunchSignaling</text>
+<text x="42" y="51" font-size="26" font-weight="bold">07　PunchSignaling</text>
 <text x="1058" y="49" text-anchor="end" font-size="20">快照、决策和请求关联的边界</text>
 <path class="link" d="M192 184 V278 H365 M908 184 V278 H735 M550 184 V232 M192 389 V350 H908 V389 M550 323 V389"/>
 <g transform="translate(42 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">NatCollector</text><text class="s" x="150" y="66">提供有时效的本地快照</text></g>

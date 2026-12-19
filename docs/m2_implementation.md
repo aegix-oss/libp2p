@@ -1,6 +1,6 @@
 # M2 共享 UDP、STUN 和 NAT 验收
 
-先读 [STUN 地址探测与 UDP 打洞原理](analysis/stun_and_udp_hole_punching_cn.md)，再跟着 [UDP NAT 类型检测源码解析](analysis/nat_detection_cn.md) 从 demo 输出推导 NAT 类型。
+按[源码学习目录](analysis/README.md)从 [000 打洞原理](analysis/000-stun_and_udp_hole_punching_cn.md) 和 [001 共享 UDP](analysis/001-shared_udp_socket_cn.md) 入手。先用 [002 STUN Binding](analysis/002-stun_cn.md) 理解一次映射观测，再跟着 [003 NAT 检测](analysis/003-nat_detection_cn.md) 从多次观测推导 NAT 类型。
 
 ## 检测当前设备
 

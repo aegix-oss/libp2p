@@ -1,10 +1,12 @@
-# 012 Signalling 字节编解码与消息路由
+# 006 Signalling 字节编解码与消息路由
 
-[上篇 011](011-punch_algorithms_cn.md) · [M3 学习目录](../m3_implementation.md)
+上篇 [005 双向验证](005-punch_validator_cn.md) · [源码学习目录](README.md) · 下篇 [007 角色协商](007-traversal_signaling_cn.md)
+
+> **本篇先看什么**　先跟请求号 7 的一问一答，按编码、接收、分发和唤醒的顺序读。把操作类型当成标签，下一篇再分析协商内容。
 
 `ReceiveFrame` 返回 true 之后，为什么发起方还可能超时？从一条协商应答经过的三个检查点看，帧格式、身份路由和等待中的请求分别由谁判断。
 
-## 1. 模块框架
+## 1. 发送信令的两种入口：结构化消息与字节帧
 
 ```mermaid
 flowchart TD
@@ -23,7 +25,7 @@ flowchart TD
 
 [Signalling](../../p2p/signalling/signalling.cc) 是 Agent 的收发端点。[PunchSignaling](../../p2p/signalling/signalling.h) 为单笔事务关联请求和应答。`SetSender`、`SetFrameSender` 互相替换。两种接入都由应用负责传输和身份认证，接收参数 `peer` 来自已认证通路。
 
-## 2. 信令帧和 UDP 控制包
+## 2. 一帧信令按什么顺序读写字段？
 
 [消息定义](../../p2p/signalling/messages.h) 描述双方交换的结构。字节接口有独立的变长编码，和 [005 的 66 字节 UDP 报文](005-punch_validator_cn.md) 走不同入口。
 
@@ -57,9 +59,7 @@ struct Codec {
 
 按顺序写入标识 `50 32 50 01`、操作、方向、事务 ID、请求号、令牌、发端 ID、收端 ID 和载荷。`Number` 按大端序处理无符号整数，`Enum` 检查枚举范围。`Body` 按操作和方向选择载荷。候选列表最多两项，帧上限 1024 字节。解码必须消耗整帧，应用使用流式传输时需要先切分消息边界。
 
-## 3. 从调用方进入源码
-
-### 3.1 收到完整帧后怎样分发
+## 3. ReceiveFrame 返回 true 后，消息去了哪里？
 
 [signalling.cc · L74–104](../../p2p/signalling/signalling.cc#L74-L104)
 
@@ -118,7 +118,7 @@ void Signalling::Receive(PeerId peer, TraversalMessage message) {
 | Response | 交给活动事务的 `Deliver` |
 | Unsupported | 结构化入口可将未知请求交给管理器报告不支持，字节入口会先检查枚举范围 |
 
-### 3.2 用请求号 7 追一份应答
+## 4. 跟踪请求号 7，找出唤醒等待协程的条件
 
 [signalling.cc · L157–188](../../p2p/signalling/signalling.cc#L157-L188)
 
@@ -167,7 +167,7 @@ bool PunchSignaling::Deliver(TraversalMessage message) {
 
 假设 A 的当前协商请求号为 7。B 的 `Response` 交换两端身份，保留事务、请求号、操作和令牌。若返回的是编号 6 的合法应答，它可能通过接收端分类，仍会被 `Deliver` 拒绝。编号正确时还要检查应答载荷，最后先写 `result` 再触发 `ready`。这一顺序保证被同步唤醒的协程能看到结果。
 
-### 3.3 重发和迟到的发送错误
+## 5. 请求重发后，迟到的发送错误会影响谁？
 
 [signalling.cc · L198–227](../../p2p/signalling/signalling.cc#L198-L227)
 
@@ -214,8 +214,12 @@ coro::Task<TraversalPayload> PunchSignaling::async_request(
 
 [帧发送失败](../../p2p/signalling/signalling.cc#L42-L72) 使用 `SendId` 构造对应的失败应答。它只处理请求，仍要通过当前等待项的匹配检查。旧请求的延迟错误不能结束新请求。应答发送失败可由对端重发原请求后重放结果。
 
-### 3.4 如何验证边界
+## 6. 用截断帧、错误身份和发送失败验证边界
 
 [signalling.cc 测试](../../tests/signalling.cc#L21-L81) 用双栈候选检查往返编码、每一个截断前缀、尾随字节、版本、非法标志、身份不匹配及错误载荷。[FrameFailure](../../tests/m3.cc#L1137) 则从实际事务核对发送失败。调试时依次观察 `DecodeSignal → ClassifySignal → Receive → Deliver`，可以定位一份消息在哪一层停止推进。
 
-[上篇 011](011-punch_algorithms_cn.md) · [M3 学习目录](../m3_implementation.md)
+---
+
+**读完自测**　帧已经入队，为什么等待应答的协程还可能没有恢复？
+
+上篇 [005 双向验证](005-punch_validator_cn.md) · [源码学习目录](README.md) · 下篇 [007 角色协商](007-traversal_signaling_cn.md)

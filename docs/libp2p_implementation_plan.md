@@ -260,7 +260,7 @@ NAT 检测的公开接口与结果类型定义在 [nat_detector.h](../p2p/nat/na
 
 **当前已实现。** [Bind](../p2p/stun/stun.cc) 和 `Probe` 使用 `ChangeRequest` 枚举。事务通过 `ready.triggered()` 查询完成状态，协议错误独立保存，只有三轮等待耗尽才报告超时。[StunServer](../p2p/stun/stun_server.h) 支持单 Socket 和双 IP、双端口四 Socket 配置，支持通告地址、指纹、限流、报文长度上限和统计。配置方法见 [服务端指南](stun_server_cn.md)。
 
-[检测示例](../examples/nat_detect/main.cc) 默认最多三轮，按 3、2、2 个目标使用五个不同服务。每轮使用独立 Socket，在轮内共享主端口。单笔重传、库的一轮探测和示例的跨轮重试属于三个层次，不能跨轮拼接过滤结果。详见 [STUN 分析](analysis/003-stun_cn.md) 和 [NAT 检测分析](analysis/002-nat_detection_cn.md)。
+[检测示例](../examples/nat_detect/main.cc) 默认最多三轮，按 3、2、2 个目标使用五个不同服务。每轮使用独立 Socket，在轮内共享主端口。单笔重传、库的一轮探测和示例的跨轮重试属于三个层次，不能跨轮拼接过滤结果。详见 [STUN 分析](analysis/002-stun_cn.md) 和 [NAT 检测分析](analysis/003-nat_detection_cn.md)。
 
 **实施顺序：**
 

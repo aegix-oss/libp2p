@@ -1,18 +1,20 @@
-# 008 通道交付、取消与资源排空
+# 011 通道交付、取消与资源排空
 
-[上篇 007](007-punch_branches_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 009](009-agent_cn.md)
+上篇 [010 并发选路](010-punch_branches_cn.md) · [源码学习目录](README.md) · 下篇 [012 Agent 调度](012-agent_cn.md)
+
+> **本篇先看什么**　先看成功路径 Run、Finish 和 Publish，再回到 PathReady 注入取消。最后观察已交付通道和共享端口何时分别关闭。
 
 响应端已发出 ConfirmAck，应用却在 `PathReady` 回调中取消。这条路由会留下吗？先看事务如何决定能否发布，再看管理器何时删除活动记录。
 
-## 1. 模块框架
+## 1. 从预留路由到业务接管，通道由谁持有？
 
-![任务、通道与关闭事件](figures/008-traversal_lifecycle-architecture.svg)
+![任务、通道与关闭事件](figures/011-traversal_lifecycle-architecture.svg)
 
 [TraversalTask](../../p2p/agent/traversal_flow.cc#L378-L418) 确定结果并持有待交付通道。[管理器](../../p2p/agent/traversal_task_manager.cc#L422-L445) 在任务执行与交付之间更新活动表、历史和统计。应用接管通道后自行安排关闭。
 
-## 2. 区分确认、交付和关闭
+### 1.1 确认、交付和关闭分别发生在什么时候？
 
-![预留与回滚](figures/008-traversal_lifecycle.svg)
+![预留与回滚](figures/011-traversal_lifecycle.svg)
 
 | 观察点 | 已经成立 | 还需等待 |
 |---|---|---|
@@ -21,13 +23,13 @@
 | `published` 为真 | 已决定成功，后续 `Fail` 无法改写 | `Finish` 调用 `Publish` 移交通道 |
 | `async_close` 结束 | 该通道完成关闭 | 共享 IO 可能还有其他持有者 |
 
-## 3. 从调用方进入源码
+## 2. 确认完成后还能取消交付吗？
 
-[![通道何时交付，何时回滚](figures/008-flow.svg)](figures/008-flow.svg)
+[![通道何时交付，何时回滚](figures/011-flow.svg)](figures/011-flow.svg)
 
-[查看大图](figures/008-flow.svg)
+[查看大图](figures/011-flow.svg)
 
-### 3.1 在 PathReady 回调里取消
+### 2.1 在 PathReady 回调中调用 Cancel
 
 [traversal_flow.cc · L378–395](../../p2p/agent/traversal_flow.cc#L378-L395)
 
@@ -72,7 +74,7 @@ bool TraversalTask::Transition(StateName n) {
 
 `Transition` 会在用户回调返回后再查 `live()`。此时管理器尚未删除活动记录，`Agent::Cancel(id)` 能找到任务。[Fail](../../p2p/agent/traversal_task.cc#L87-L99) 只记录第一个错误。因此 `CancelPublish` 场景中，回调写入的 `kCancelled` 不会被随后的 `kTimeout` 覆盖。回复协程借用了候选引用，所以先去掉可能继续派发回复的订阅，再取消并等待子任务。
 
-### 3.2 谁负责移动通道
+## 3. 两种终态：移交通道或撤销路由
 
 [traversal_task_manager.cc · L422–445](../../p2p/agent/traversal_task_manager.cc#L422-L445)
 
@@ -150,7 +152,7 @@ coro::Task<void> TraversalTask::Finish() {
 
 失败时先重置 `pending`，路由随通道销毁撤销。`kStopped` 和 `kCancelled` 对应 Cancelled，其余失败对应 Failed。两个分支都要排空事务池，终态回调发生在排空完成之前。
 
-### 3.3 Agent 停止后谁补发 ConfirmAck
+## 4. Agent 停止后，谁回复重传的 Confirm？
 
 [traversal_task.cc · L199–214](../../p2p/agent/traversal_task.cc#L199-L214)
 
@@ -184,7 +186,7 @@ void TraversalTask::InstallReplay() {
 
 这与管理器的信令历史分开。历史阻止旧协商重新创建事务，补答处理器让已经交付的路径还能回复丢失的确认。
 
-### 3.4 为什么 Agent 已停止，端口仍未关闭
+## 5. 从 Agent 停止到最后一个共享端口关闭
 
 [traversal_task_manager.cc · L223–251](../../p2p/agent/traversal_task_manager.cc#L223-L251)
 
@@ -233,7 +235,7 @@ coro::Task<void> TraversalTaskManager::Drain(
 
 假设 C1 和 C2 共用同一监听端口。关闭并释放 C1 后立即等待底层关闭，仍存活的 C2 就会挡住后续代码。应先关闭并释放所有通道，再统一等待关闭事件。对照 [SharedListener](../../tests/m3.cc#L597) 与 [PeerConn::Drain](../../p2p/peer_conn.cc#L226-L238)。
 
-### 3.5 按应用观察到的症状选择测试
+## 6. 从故障现象找到测试用例和断点
 
 ```powershell
 ctest --test-dir build -C RelWithDebInfo -R '^p2p_m3$' -V
@@ -256,4 +258,8 @@ ctest --test-dir build -C RelWithDebInfo -R '^p2p_peer_conn$' --output-on-failur
 
 这些测试的证据限于本地回环和可控故障注入。跨主机、真实 NAT、外部信令延迟及平台差异需要独立验证。
 
-[上篇 007](007-punch_branches_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 009](009-agent_cn.md)
+---
+
+**读完自测**　取消发生在 PathReady 回调里时，谁负责撤销已预留的路由？
+
+上篇 [010 并发选路](010-punch_branches_cn.md) · [源码学习目录](README.md) · 下篇 [012 Agent 调度](012-agent_cn.md)

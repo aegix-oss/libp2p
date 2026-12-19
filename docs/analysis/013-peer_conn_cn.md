@@ -1,16 +1,18 @@
-# 010 PeerConn 如何按 PeerId 管理多条连接
+# 013 PeerConn 如何按 PeerId 管理多条连接
 
-[上篇 009](009-agent_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 011](011-punch_algorithms_cn.md)
+上篇 [012 Agent 调度](012-agent_cn.md) · [源码学习目录](README.md)
+
+> **本篇先看什么**　先按 PeerId 跟踪一条连接从登记到断开，再加入重连和多个对端。比较单条通道关闭与节点整体停止的等待范围。
 
 同一个 PeerId 断开又重连，旧的发送任务会把数据交给新通道吗？从 [双端示例](../../examples/peer_conn/main.cc) 进入 [PeerConn](../../p2p/peer_conn.h)，跟踪一条记录从登记、交付到删除的过程。
 
-## 1. 模块框架
+## 1. 一个 PeerConn 如何管理多个对端？
 
 ![PeerConn 与 Agent 的关系](../figures/architecture_cn.svg)
 
-一个本地节点在所属执行器上创建一个 `PeerConn`。它持有一个 Agent、按 PeerId 查询的 `peers_` 和底层关闭事件集合。连接建立后，应用取得 `ConnectionInfo`，通道留在表内。需要直接接管通道的调用方式见 [009](009-agent_cn.md)。
+一个本地节点在所属执行器上创建一个 `PeerConn`。它持有一个 Agent、按 PeerId 查询的 `peers_` 和底层关闭事件集合。连接建立后，应用取得 `ConnectionInfo`，通道留在表内。需要直接接管通道的调用方式见 [012](012-agent_cn.md)。
 
-## 2. 状态和回调顺序
+### 1.1 一条记录如何从 Connecting 走到 Closing？
 
 ```mermaid
 stateDiagram-v2
@@ -24,9 +26,7 @@ stateDiagram-v2
 
 `Connect` 返回 `Status`。同一 PeerId 的记录在 Connecting、Connected、Closing 任一状态下都会阻止重复发起。`Channel` 要求处于 Connected 且整个节点没有停止，`IsConnected` 和发送都经过这个判断。`ConnectionCount` 仅计入已连接记录，停止中直接返回 0。
 
-## 3. 从调用方进入源码
-
-### 3.1 两端怎样登记同一类记录
+## 2. 主动连接与入站连接共用一张对端表
 
 [peer_conn.cc · L60–113](../../p2p/peer_conn.cc#L60-L113)
 
@@ -69,7 +69,7 @@ base::Status PeerConn::Start() {
 
 [Start](../../p2p/peer_conn.cc#L60-L93) 将应用回调适配到底层 Agent。`allow_candidate` 必须存在，入站还要由 `on_incoming` 接受。主动和被动事务都由 `on_traversal_started` 登记。回调捕获弱引用，避免 PeerConn 经 Agent 的回调再次强持有自己。
 
-### 3.2 为什么 on_connected 返回后再查一次表
+## 3. on_connected 返回后，为什么要重新查表？
 
 [peer_conn.cc · L139–189](../../p2p/peer_conn.cc#L139-L189)
 
@@ -129,7 +129,7 @@ void PeerConn::Connected(TraversalResult result) {
 
 [Connected](../../p2p/peer_conn.cc#L139-L163) 先记录底层关闭事件。若此时已停止或对端正在关闭，释放迟到的通道并走失败路径。正常情况下先保存通道并设置 Connected，再通知应用。应用可能在回调里立即断开，所以必须重新查询并比较 ChannelId。`StartReceive` 还可能同步交付确认阶段暂存的数据。
 
-### 3.3 旧发送任务能否跨越重连
+## 4. 断开再重连，旧发送任务会用哪条通道？
 
 [peer_conn.cc · L321–332](../../p2p/peer_conn.cc#L321-L332)
 
@@ -161,7 +161,7 @@ coro::Task<base::SendBatchResult> PeerConn::async_send_batch(
 
 同步提交的 `Send` 包装 `SendBatch`，每个缓冲区对应一个数据报。[Packets](../../p2p/peer_conn.cc#L14-L25) 从通道补出目的地址和本地源 IP。发送被受理和异步发送完成分两个时刻观察。
 
-### 3.4 断开一端与停止整个节点
+## 5. 从断开一个对端到停止整个节点
 
 [peer_conn.cc · L204–238](../../p2p/peer_conn.cc#L204-L238)
 
@@ -220,8 +220,12 @@ coro::Task<void> PeerConn::Drain(std::shared_ptr<PeerConn> self) {
 
 `async_stop` 返回持有自身的任务。等待时首次进入 `Stop` 启动 Drain，后续等待者共享 `stopped_`。先停 Agent、逐个关闭剩余对端，再等全部底层端口关闭。即使任务已经完成，保留任务对象仍可能延长 PeerConn 的寿命。
 
-### 3.5 用测试核对
+## 6. 用测试核对重连和对象释放的顺序
 
 在 [tests/peer_conn.cc](../../tests/peer_conn.cc#L108-L197) 中依次定位暂缓首个应答、重连后启动旧发送任务和释放停止任务三个场景。断点放在 `Channel`、`DrainChannel`、`Stop`，分别观察通道 ID、表项擦除和最后一个强引用的释放。
 
-[上篇 009](009-agent_cn.md) · [M3 学习目录](../m3_implementation.md) · [下篇 011](011-punch_algorithms_cn.md)
+---
+
+**读完自测**　旧发送任务在重连后才启动，会使用哪条通道？
+
+上篇 [012 Agent 调度](012-agent_cn.md) · [源码学习目录](README.md)

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title">
+<title id="title">ConnectivityCheck · 从共享收包到单条路径的校验</title>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#16334c}.t{font-size:20px;font-weight:bold;text-anchor:middle}.s{font-size:16px;text-anchor:middle;fill:#34536d}.link{stroke:#698299;stroke-width:2;fill:none}</style>
+<rect width="1100" height="560" fill="#f8fafc" rx="18"/>
+<text x="42" y="51" font-size="26" font-weight="bold">05　ConnectivityCheck</text>
+<text x="1058" y="49" text-anchor="end" font-size="20">从共享收包到单条路径的校验</text>
+<path class="link" d="M192 184 V278 H365 M908 184 V278 H735 M550 184 V232 M192 389 V350 H908 V389 M550 323 V389"/>
+<g transform="translate(42 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">SharedUdpSocket</text><text class="s" x="150" y="66">按优先级分发借用报文</text></g>
+<g transform="translate(400 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">TraversalTask</text><text class="s" x="150" y="66">匹配事务、令牌和 Socket</text></g>
+<g transform="translate(758 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">CandidatePair</text><text class="s" x="150" y="66">每条路径持有独立校验器</text></g>
+<g transform="translate(365 232)"><rect width="370" height="91" rx="12" fill="#c4efea" stroke="#ccdae3"/><text class="t" x="185" y="36">ConnectivityCheck</text><text class="s" x="185" y="66">同一来源的两份证据</text></g>
+<g transform="translate(42 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">Probe</text><text class="s" x="150" y="66">接收对端挑战并固定来源</text></g>
+<g transform="translate(400 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">Ack</text><text class="s" x="150" y="66">核对本端挑战的回显</text></g>
+<g transform="translate(758 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">verified()</text><text class="s" x="150" y="66">两项同时成立才允许确认</text></g>
+<text x="550" y="528" class="s">收到一个方向的报文只能证明部分可达。来源端口发生变化时，旧地址的回显证据失效。</text>
+</svg>

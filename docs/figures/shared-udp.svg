@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 564" width="1200" height="564" role="img" aria-labelledby="title">
+  <title id="title">Shared UDP and application data</title>
+  <defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#667e96"/></marker></defs>
+  <rect width="1200" height="564" rx="18" fill="#fff"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif">
+  <text x="36" y="44" text-anchor="start" font-size="26" font-weight="700" fill="#435873">03   /   Shared UDP and application data</text>
+  <rect x="320" y="70" width="560" height="80" rx="13" fill="#edf4ff" stroke="#2459a8" stroke-width="1.6"/>
+  <text x="600" y="103" text-anchor="middle" font-size="24" font-weight="700" fill="#2459a8">PeerConn</text>
+  <text x="600" y="133" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Look up the channel by PeerId</text>
+  <path d="M600 150 V170 H450 V192" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <path d="M600 170 H750 V192" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="15" y="195" width="270" height="88" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="150" y="232" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">STUN</text>
+  <text x="150" y="262" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Bind / StunServer</text>
+  <path d="M150 283 V329" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="315" y="195" width="270" height="88" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
+  <text x="450" y="232" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">TransportChannel</text>
+  <text x="450" y="262" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Peer A</text>
+  <path d="M450 283 V329" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="615" y="195" width="270" height="88" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
+  <text x="750" y="232" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">TransportChannel</text>
+  <text x="750" y="262" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Peer B</text>
+  <path d="M750 283 V329" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="915" y="195" width="270" height="88" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="1050" y="232" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">Handshake</text>
+  <text x="1050" y="262" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Probe / Ack</text>
+  <path d="M1050 283 V329" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="25" y="332" width="1150" height="84" rx="13" fill="#e7f7f3" stroke="#057368" stroke-width="1.6"/>
+  <text x="600" y="367" text-anchor="middle" font-size="24" font-weight="700" fill="#057368">SharedUdpSocket</text>
+  <text x="600" y="397" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Dispatch control packets by priority and route data by local and remote endpoints</text>
+  <path d="M600 416 V446" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="25" y="449" width="1150" height="56" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="600" y="485" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">base::UdpSocket   ·   base::Executor</text>
+  <text x="600" y="544" text-anchor="middle" font-size="22" font-weight="400" fill="#435873">With a shared listener, closing channel A leaves channel B on the same socket.</text>
+  </g>
+</svg>

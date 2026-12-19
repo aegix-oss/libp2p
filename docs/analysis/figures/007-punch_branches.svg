@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="508" viewBox="0 0 1080 508" role="img" aria-labelledby="title">
+<title id="title">两个探测分支，一次交付</title>
+<rect width="1080" height="508" rx="20" fill="#f5f8fc"/>
+<g font-family="Microsoft YaHei, Noto Sans SC, sans-serif" fill="#173451">
+<text x="42" y="56" font-size="27" font-weight="bold">M3 · 07　两个探测分支，一次交付</text>
+<g transform="translate(42 90)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">DirectConnector</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">奇数编号的直连路径</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">Probe / Ack</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">每条路径独立挑战</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">ConnectivityCheck</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">核对同一地址的双向证据</text>
+</g></g>
+<g transform="translate(42 209)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">PunchConnector</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">偶数编号的映射路径</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">PunchClient ↔ PunchServer</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">选择监听器并请求反向探测</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">ConnectivityCheck</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">批次完成不代表校验成功</text>
+</g></g>
+<g transform="translate(42 328)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">TraversalTask</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">发起方等待 verified</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">Confirm / ConfirmAck</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">排空探测，再锁定获胜路径</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">Publish</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">移动通道，释放落选资源</text>
+</g></g>
+<text x="42" y="473" font-size="18">同时通过验证时按候选顺序优先直连。控制包回复组持续到确认结束，取消时先解除收包订阅。</text></g></svg>

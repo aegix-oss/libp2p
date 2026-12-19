@@ -24,7 +24,7 @@
 <rect x="20" y="330" width="960" height="230" rx="12" fill="#eef9f1" stroke="#10a64a" stroke-width="2"/>
 <text x="500" y="363.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="29" font-weight="bold" fill="#10a64a">P2P Core</text>
 <text x="500" y="427" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="normal" fill="#202124">STUN / NAT Detection / Hole Punch / Port Prediction</text>
-<text x="500" y="477.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">SocketPool / PathValidator / PunchCoordinator / Task Manager</text>
+<text x="500" y="477.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">SocketPool / PunchValidator / PunchCoordinator / Task Manager</text>
 <text x="500" y="527.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="21" font-weight="normal" fill="#10a64a">识别网络 → 穿透网络 → 验证并确认路径 → 交付通道</text>
 <line x1="500" y1="560" x2="500" y2="600" stroke="#64748b" stroke-width="2"/>
 <rect x="20" y="600" width="960" height="95" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>

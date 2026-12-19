@@ -61,7 +61,7 @@ sequenceDiagram
 
 ### 1.1 区分配置、报文和事务结果
 
-[stun.h](../../p2p/stun/stun.h) 定义了地址和报文。`StunInfo` 保存尚未解析的主机名与端口，默认端口为 3478。`Bind` 接收的是已经解析的 `Address`。STUN 的 `Id` 是 12 字节数组，与项目另有的 128 位 P2P 事务 ID 分开使用。
+[stun.h](../../p2p/stun/stun.h) 从 [core/address.h](../../p2p/core/address.h) 引入 `Address`。`StunInfo` 保存尚未解析的主机名与端口，默认端口为 3478。`Bind` 接收的是已经解析的 `Address`。STUN 的 `Id` 是 12 字节数组，与项目另有的 128 位 P2P 事务 ID 分开使用。
 
 | 成员 | 请求 | 本例成功响应 | 从哪里取得 |
 |---|---|---|---|
@@ -78,7 +78,7 @@ sequenceDiagram
 
 ### 1.2 调用方怎样读 Reply
 
-[Reply 定义](../../p2p/stun/stun.h#L77-L88) 区分四种结果。只有成功时才读取 `local`。
+[Reply 定义](../../p2p/stun/stun.h#L75-L86) 区分四种结果。只有成功时才读取 `local`。
 
 ```cpp
 // 调用示例，InspectReply 为本文示例函数。
@@ -338,7 +338,7 @@ flowchart TD
 
 ### 5.1 先确定请求发给谁，允许谁回复
 
-[公开声明](../../p2p/stun/stun.h#L90-L98) 的五个参数分别决定 Socket、发送目的地、换源要求、成功响应来源和初始等待时间。[ChangeRequest](../../p2p/stun/stun.h#L26-L32) 用强类型枚举表示回复来源的变化。`None` 保持原地址，`Port` 仅换端口，`Ip` 仅换 IP，`IpAndPort` 同时更换两者。它们分别对应 `0x00`、`0x02`、`0x04`、`0x06`。普通调用无需拼接位掩码。[编解码测试](../../tests/m2.cc#L82-L98) 逐项核对线上字节，并区分省略属性和显式的零值属性。
+[公开声明](../../p2p/stun/stun.h#L88-L96) 的五个参数分别决定 Socket、发送目的地、换源要求、成功响应来源和初始等待时间。[ChangeRequest](../../p2p/stun/stun.h#L24-L30) 用强类型枚举表示回复来源的变化。`None` 保持原地址，`Port` 仅换端口，`Ip` 仅换 IP，`IpAndPort` 同时更换两者。它们分别对应 `0x00`、`0x02`、`0x04`、`0x06`。普通调用无需拼接位掩码。[编解码测试](../../tests/m2.cc#L82-L98) 逐项核对线上字节，并区分省略属性和显式的零值属性。
 
 以第 1 节的四个地址为例，下面四次调用都向 A:p 发包。
 

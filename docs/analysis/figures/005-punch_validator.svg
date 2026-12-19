@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="624" viewBox="0 0 1080 624" role="img" aria-labelledby="title desc">
+<title id="title">双向验证是一组关于同一地址的证据</title>
+<desc id="desc">校验器从空状态接收 Ack 或 Probe。两种证据必须属于同一地址，换端口需要重新收集确认。</desc>
+<defs>
+<marker id="a0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#244E9B" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#066C66" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#8D4A0B" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#6D4294" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#485B72" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#A23939" d="M0 0L8 4L0 8Z"/></marker>
+</defs>
+<rect width="1080" height="624" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="24" y="18" width="92" height="40" rx="12" fill="#244E9B" stroke="none" stroke-width="1.5"/>
+<text x="70" y="45" font-size="21" font-weight="700" fill="white" text-anchor="middle">M3 · 05</text>
+<text x="138" y="48" fill="#244E9B" font-size="28" font-weight="700" text-anchor="start">双向验证是一组关于同一地址的证据</text>
+<rect x="381" y="87" width="318" height="82" rx="12" fill="#EDF3FF" stroke="#244E9B" stroke-width="1.5"/>
+<text x="540" y="119" fill="#244E9B" font-size="22" font-weight="650" text-anchor="middle">Start(A)</text>
+<text x="540" y="149" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">预期地址 A，尚无证据</text>
+<rect x="39" y="252" width="322" height="82" rx="12" fill="#FFF3DB" stroke="#8D4A0B" stroke-width="1.5"/>
+<text x="200" y="284" fill="#8D4A0B" font-size="22" font-weight="650" text-anchor="middle">先收到 Ack(A, X)</text>
+<text x="200" y="314" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">已确认本方挑战，缺对端挑战</text>
+<rect x="720" y="252" width="322" height="82" rx="12" fill="#FFF3DB" stroke="#8D4A0B" stroke-width="1.5"/>
+<text x="881" y="284" fill="#8D4A0B" font-size="22" font-weight="650" text-anchor="middle">先收到 Probe(B, Y)</text>
+<text x="881" y="314" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">锁定来源 B，缺正确回显</text>
+<path d="M540 169V195H200V248" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<path d="M540 195H881V248" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<text x="200" y="232" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">X 是本方生成的随机值</text>
+<text x="881" y="232" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">B 为获准的新端口</text>
+<path d="M361 293H716" fill="none" stroke="#A23939" stroke-width="2.25" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#a5)"/>
+<text x="540" y="267" fill="#A23939" font-size="18" font-weight="400" text-anchor="middle">首次 Probe 来自 B</text>
+<text x="540" y="323" fill="#A23939" font-size="18" font-weight="400" text-anchor="middle">清除旧地址 A 的确认</text>
+<rect x="381" y="422" width="318" height="82" rx="12" fill="#E3F6F2" stroke="#066C66" stroke-width="1.5"/>
+<text x="540" y="454" fill="#066C66" font-size="22" font-weight="650" text-anchor="middle">verified() = true</text>
+<text x="540" y="484" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">两份证据属于同一地址</text>
+<path d="M200 334V463H377" fill="none" stroke="#066C66" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a1)"/>
+<path d="M881 334V463H703" fill="none" stroke="#066C66" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a1)"/>
+<text x="200" y="392" fill="#066C66" font-size="19" font-weight="650" text-anchor="middle">Probe(A, Y)</text>
+<text x="881" y="392" fill="#066C66" font-size="19" font-weight="650" text-anchor="middle">Ack(B, X)</text>
+<rect x="24" y="550" width="1032" height="50" rx="12" fill="#F3F6FA" stroke="none" stroke-width="1.5"/>
+<text x="540" y="582" fill="#485B72" font-size="19" font-weight="500" text-anchor="middle">上层先校验事务、令牌和实际 Socket。只有第一次有效 Probe 可以固定来源端口。</text>
+</g>
+</svg>

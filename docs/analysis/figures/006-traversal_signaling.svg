@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="508" viewBox="0 0 1080 508" role="img" aria-labelledby="title">
+<title id="title">A 发起连接，B 主动打洞</title>
+<rect width="1080" height="508" rx="20" fill="#f5f8fc"/>
+<g font-family="Microsoft YaHei, Noto Sans SC, sans-serif" fill="#173451">
+<text x="42" y="56" font-size="27" font-weight="bold">M3 · 06　A 发起连接，B 主动打洞</text>
+<g transform="translate(42 90)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">A · OpenInternet</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">调用 Connect，生成事务 X</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">NegotiateTraversal</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">直连地址和能力</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#dfeafe"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">B · Unknown</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">授权并计算双向资格</text>
+</g></g>
+<g transform="translate(42 209)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">B · PunchClient</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">反向申请监听器</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">SelectPunchListener</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">仍然使用事务 X</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#d5f2eb"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">A · PunchServer</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">返回实际映射地址</text>
+</g></g>
+<g transform="translate(42 328)">
+<g transform="translate(0 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">A · TraversalTask</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">双向验证通过后选路</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(345 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">Confirm</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">锁定候选编号与随机值</text>
+<path d="M312 46h24m-8-7 8 7-8 7" fill="none" stroke="#4c6b88" stroke-width="2.5"/></g>
+<g transform="translate(690 0)">
+<rect width="305" height="93" rx="12" fill="#faebd6"/>
+<text x="152" y="37" font-size="21" text-anchor="middle" font-weight="bold">B · TraversalTask</text>
+<text x="152" y="68" font-size="16" text-anchor="middle">预留通道并回复 ConfirmAck</text>
+</g></g>
+<text x="42" y="473" font-size="18">控制权由事务发起方保留。打洞主动方只负责驱动本次普通打洞，双方都要完成 UDP 校验。</text></g></svg>

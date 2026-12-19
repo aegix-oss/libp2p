@@ -16,6 +16,22 @@ enum class FailureReason {
   kProbeBudgetExhausted,
   // The candidate path could not be confirmed for the intended peer.
   kPathValidationFailed,
+  // The caller explicitly cancelled this transaction through Agent::Cancel.
+  kCancelled,
+  // The overall traversal deadline expired before channel publication.
+  kTimeout,
+  // The responder reached its capacity limit or detected a conflicting
+  // transaction for the same peer or transaction ID.
+  kBusy,
+  // The responder does not implement the requested traversal operation.
+  kUnsupported,
+  // The application reported a signaling send failure via NotifySendFailure.
+  kSignalingFailed,
+  // A candidate socket failed to receive, or the local system could not
+  // initialize a probe challenge or generate a confirmation nonce.
+  kSocketError,
+  // Agent shutdown interrupted this transaction before channel publication.
+  kStopped,
 };
 }  // namespace p2p
 #endif

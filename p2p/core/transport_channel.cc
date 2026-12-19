@@ -4,12 +4,12 @@
 #include <utility>
 
 #include "base/logging.h"
+#include "p2p/core/address.h"
 
 namespace p2p {
 
 namespace coro = base::coro;
 
-using Address = base::SocketAddress;
 using Batch = std::span<const base::Datagram>;
 
 // Create registers the path before handing the caller its sole channel handle.

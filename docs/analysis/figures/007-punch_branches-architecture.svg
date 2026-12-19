@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title">
+<title id="title">Direct / Punch · 两条并发分支共享同一次选路</title>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#16334c}.t{font-size:20px;font-weight:bold;text-anchor:middle}.s{font-size:16px;text-anchor:middle;fill:#34536d}.link{stroke:#698299;stroke-width:2;fill:none}</style>
+<rect width="1100" height="560" fill="#f8fafc" rx="18"/>
+<text x="42" y="51" font-size="26" font-weight="bold">07　Direct / Punch</text>
+<text x="1058" y="49" text-anchor="end" font-size="20">两条并发分支共享同一次选路</text>
+<path class="link" d="M192 184 V278 H365 M908 184 V278 H735 M550 184 V232 M192 389 V350 H908 V389 M550 323 V389"/>
+<g transform="translate(42 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">DirectConnector</text><text class="s" x="150" y="66">并发探测已授权主机地址</text></g>
+<g transform="translate(400 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">PunchConnector</text><text class="s" x="150" y="66">退避并调度 PunchClient</text></g>
+<g transform="translate(758 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">PunchServer</text><text class="s" x="150" y="66">复用监听器并执行反向批次</text></g>
+<g transform="translate(365 232)"><rect width="370" height="91" rx="12" fill="#c4efea" stroke="#ccdae3"/><text class="t" x="185" y="36">Context</text><text class="s" x="185" y="66">借用同一事务的资源和回调</text></g>
+<g transform="translate(42 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">SocketPool</text><text class="s" x="150" y="66">持有端口直至排空</text></g>
+<g transform="translate(400 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">TraversalTask</text><text class="s" x="150" y="66">校验、选路和确认</text></g>
+<g transform="translate(758 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">回复任务组</text><text class="s" x="150" y="66">继续应答 Probe 和 Confirm</text></g>
+<text x="550" y="528" class="s">直连与打洞可以同时运行。打洞分支按主动方角色选择客户端或响应服务。</text>
+</svg>

@@ -394,9 +394,9 @@ class SharedUdpSocket : public std::enable_shared_from_this<SharedUdpSocket> {
 
 ![STUN 事务 A 的 subscription 强引用独立的回调对象，通用列表通过 callbacks 弱引用同一个对象](figures/stun_subscription.svg)
 
-[Bind 协程](../../p2p/stun/stun.cc#L66) 将返回的 `Subscription` 保存在局部变量 `subscription` 中。第 3.2 节的类型声明说明了为什么这个变量能保活回调对象。
+[Bind 协程](../../p2p/stun/stun.cc#L43) 将返回的 `Subscription` 保存在局部变量 `subscription` 中。第 3.2 节的类型声明说明了为什么这个变量能保活回调对象。
 
-协程等待响应和重试期间，`subscription` 一直有效。数据回调把匹配的响应写入 `result->reply`，错误回调设置 `result->failed`。两者都会触发 `result->ready` 唤醒协程。最后一个强引用释放后，Socket 列表里即使还保留注册记录，也无法再锁定该对象。
+协程等待响应和重试期间，`subscription` 一直有效。数据回调把匹配的结果写入 `result->reply`。接收出错时，错误回调保留默认结果。两者都通过 `result->ready` 唤醒协程。最后一个强引用释放后，Socket 列表里即使还保留注册记录，也无法再锁定该对象。
 
 ### 3.4 图 2B　业务通道把回调放在 Context 里
 
@@ -416,7 +416,7 @@ A 和 B 的响应可能来自同一端点，地址不足以区分它们。每笔
 
 ### 4.1 Bind 先订阅，再发送请求
 
-[`stun.cc:66–93`](../../p2p/stun/stun.cc#L66)
+[`stun.cc:43–76`](../../p2p/stun/stun.cc#L43-L76)
 
 ```cpp
 coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
@@ -430,37 +430,45 @@ coro::Task<Reply> Bind(SharedUdpSocket::Ptr io,
       // 控制报文处理器使用优先级 100，先于优先级 0 的业务通道。
       100,
       // 按值保存预期来源和本次请求的 ID。两个回调共享 result 来唤醒同一协程。
-      [result, expected, id = req.id](auto& d) {
-        // 先比较预期回复来源。要求服务器切换回复地址时，expected 可以不同于请求目的地。
-        if (d.peer != expected) {
+      [result, target, expected, id = req.id](auto& d) {
+        // 换源请求的错误响应也可能从原目标返回。
+        if (result->ready.triggered() ||
+            (d.peer != expected && d.peer != target)) {
           // 来源不符只表示本事务不认领，后续事务仍有机会检查这一份包。
           return false;
         }
         // 来源相同仍可能属于其他事务，需要继续解码。
         auto m = Decode(d.payload);
-        // 核对响应类别、事务 ID、可选的响应来源属性和地址族。
-        if (!m || !m->response || m->id != id ||
-            (m->origin && m->origin != expected) ||
-            m->mapped->host().family() != expected.host().family()) {
+        if (!m || m->id != id) {
           return false;
         }
-        // 保存响应和本包实际到达的本地端点，再唤醒等待协程。
-        result->reply = {m, *d.info.local_address};
+        if (m->type == MessageType::BindingError) {
+          result->reply.error = std::move(m->error);
+        } else {
+          // 只有来自预期端点的成功响应才能提供映射证据。
+          if (m->type != MessageType::BindingSuccess || d.peer != expected ||
+              (m->origin && m->origin != expected) ||
+              m->mapped->host().family() != expected.host().family()) {
+            return false;
+          }
+          result->reply = {std::move(m), *d.info.local_address};
+        }
         result->ready.trigger();
         // 事务已认领此包，后面的处理器不再收到它。
         return true;
       },
       // 底层接收错误也会唤醒事务，但以失败结束。
       [result](auto) {
-        // 先写入失败标志再唤醒，协程恢复时才能区分收到响应和接收失败。
-        result->failed = true;
+        if (result->ready.triggered()) {
+          return;
+        }
         result->ready.trigger();
       });
   ...
 }
 ```
 
-同一个事务[最多尝试发送三次](../../p2p/stun/stun.cc#L94)，复用编码结果、事务 ID 和同一份订阅。等待间隔依次为 `ms`、`2 × ms`、`4 × ms`。较早一次发送的迟到响应仍能匹配此事务。协程结束时局部 `subscription` 被释放。相比之下，[StunServer](../../p2p/stun/stun.cc#L143) 把处理请求的订阅放在成员容器里，持续接收后续请求。
+同一个事务[最多尝试发送三次](../../p2p/stun/stun.cc#L79)，复用编码结果、事务 ID 和同一份订阅。等待间隔依次为 `ms`、`2 × ms`、`4 × ms`。较早一次发送的迟到响应仍能匹配此事务。协程结束时局部 `subscription` 被释放。相比之下，[StunServer](../../p2p/stun/stun_server.cc#L235) 把处理请求的订阅放在成员容器里，持续接收后续请求。
 
 ### 4.2 B 的响应为什么能越过 A？
 
@@ -585,6 +593,8 @@ void ExampleSubscription(SharedUdpSocket::Ptr io,
 <a id="route"></a>
 
 ## 5. 业务通道如何按地址对注册？
+
+通道使用的 `Address` 别名统一定义在 [core/address.h](../../p2p/core/address.h)。从穿透流程进入时，[Prepare](../../p2p/agent/traversal_task.cc#L304-L325) 将实际绑定的本地地址和已验证的对端地址传给 `TransportChannel::Create`。这一步在交付前发生，早到包的处理见 [008](008-traversal_lifecycle_cn.md)。
 
 ### 5.1 一个地址对只对应一条通道
 
@@ -843,7 +853,7 @@ DispatchChannel() 查地址表          有没有优先级高于 L 的匹配通�
 | 调用 A，统计包数 | [第 197 行](../../p2p/core/shared_udp_socket.cc#L197) | 这次 `callbacks` 指向 A。A 计数后返回 `false`，循环继续取 L |
 | 取出 L，先调用 C | [第 192～194 行](../../p2p/core/shared_udp_socket.cc#L192) | 用本包上限 4 查通道。C 的序号 2 小于 4，C 接管本包后执行 `break`，这一轮不会走到第 197 行 |
 
-**STUN 判断和计数写在哪里？** H 的判断写在 [Bind() 注册的回调](../../p2p/stun/stun.cc#L66)中。A 是本例为了说明同级排序而设定的零优先级观察者。仓库里可以对照 [Transactions() 中的计数回调](../../tests/m2.cc#L406)，它执行 `++observed` 后返回 `false`。该测试注册的优先级是 200，本例用的是 0。
+**STUN 判断和计数写在哪里？** H 的判断写在 [Bind() 注册的回调](../../p2p/stun/stun.cc#L43)中。A 是本例为了说明同级排序而设定的零优先级观察者。仓库里可以对照 [Transactions() 中的计数回调](../../tests/m2.cc#L406)，它执行 `++observed` 后返回 `false`。该测试注册的优先级是 200，本例用的是 0。
 
 ```cpp
 void SharedUdpSocket::DispatchPackets(base::ReceiveBatch b) {
@@ -1163,7 +1173,7 @@ void SharedUdpSocket::DispatchError(base::Status err) {
 
 两个通道可在同一个 Socket 上分别与两个对端通信。来自第一个对端的数据报只匹配对应的通道。若底层接收失败，两个通道都会收到通知，前提是轮到各自回调时订阅仍有效。
 
-以 STUN 为例，[错误回调](../../p2p/stun/stun.cc#L89) 将本事务的 `failed` 置为真，再触发 `ready`，让协程结束等待。即使有多笔事务共享 Socket，每笔仍有自己的等待状态。
+以 STUN 为例，[错误回调](../../p2p/stun/stun.cc#L70-L76) 在事务尚未完成时触发 `ready`，让协程返回默认结果。只有三次响应等待都耗尽才标记超时。即使有多笔事务共享 Socket，每笔仍有自己的等待状态。
 
 回到开头的业务包。A 和 B 都没有认领，C 的地址匹配，`DispatchPackets` 在 C 返回 `true` 后停止分发。要知道应用是否已经拿到数据，还得继续看 C 的接收状态。
 
@@ -1758,7 +1768,7 @@ ctest -C Release -R "^p2p_socket_dispatch$" --output-on-failure
 这些数字用于估计同类操作的量级。混合分发的计时已包含实际快照和回调引用的开销，不能再把两项相加。
 
 - **保留列表快照和弱引用。** 快照保证回调中注册新处理器时，正在遍历的列表仍然有效。逐项提升弱引用允许前面的回调取消后面的订阅。第 6.6 节展示了两者如何配合。
-- **暂缓缓存通道路由。** 当前 [STUN 事务](../../p2p/stun/stun.cc#L66) 和 [STUN 服务端](../../p2p/stun/stun.cc#L146) 都使用优先级 100，不会触发同级处理器前的重复查找。若未来有多个长期活跃的零优先级处理器，可用上表场景复测。优化时要保留回调中关闭、替换通道的语义，避免跨回调持有可能失效的哈希表迭代器。
+- **暂缓缓存通道路由。** 当前 [STUN 事务](../../p2p/stun/stun.cc#L43) 和 [STUN 服务端](../../p2p/stun/stun_server.cc#L235) 都使用优先级 100，不会触发同级处理器前的重复查找。若未来有多个长期活跃的零优先级处理器，可用上表场景复测。优化时要保留回调中关闭、替换通道的语义，避免跨回调持有可能失效的哈希表迭代器。
 
 ### B.3 历史记录 · 地址查找优化
 

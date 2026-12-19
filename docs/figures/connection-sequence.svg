@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" width="1200" height="690" role="img" aria-labelledby="title">
+  <title id="title">Outbound connection lifecycle</title>
+  <defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#667e96"/></marker></defs>
+  <rect width="1200" height="690" rx="18" fill="#fff"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif">
+  <text x="36" y="44" text-anchor="start" font-size="26" font-weight="700" fill="#435873">04   /   Outbound connection lifecycle</text>
+  <rect x="24" y="70" width="222" height="60" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="135" y="108" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">App</text>
+  <path d="M135 130 V650" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6"/>
+  <rect x="349" y="70" width="222" height="60" rx="13" fill="#edf4ff" stroke="#2459a8" stroke-width="1.6"/>
+  <text x="460" y="108" text-anchor="middle" font-size="24" font-weight="700" fill="#2459a8">PeerConn</text>
+  <path d="M460 130 V650" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6"/>
+  <rect x="674" y="70" width="222" height="60" rx="13" fill="#e7f7f3" stroke="#057368" stroke-width="1.6"/>
+  <text x="785" y="108" text-anchor="middle" font-size="24" font-weight="700" fill="#057368">Agent</text>
+  <path d="M785 130 V650" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6"/>
+  <rect x="949" y="70" width="222" height="60" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
+  <text x="1060" y="108" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">Remote peer</text>
+  <path d="M1060 130 V650" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6"/>
+  <path d="M135 174 H457" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="297.5" y="164" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Connect(peer)</text>
+  <path d="M460 218 H782" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="622.5" y="208" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Connect(peer)</text>
+  <path d="M785 262 H1057" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="922.5" y="252" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Negotiate</text>
+  <path d="M1060 306 H788" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="922.5" y="296" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">Probe and confirm</text>
+  <path d="M785 350 H463" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="622.5" y="340" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">TraversalResult</text>
+  <path d="M460 394 H138" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="297.5" y="384" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">on_connected</text>
+  <path d="M135 438 H457" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="297.5" y="428" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">Send(peer, …)</text>
+  <path d="M460 482 H1057" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="760" y="472" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">TransportChannel   /   UDP</text>
+  <path d="M1060 526 H463" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="760" y="516" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">UDP   /   TransportChannel</text>
+  <path d="M460 570 H138" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="297.5" y="560" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">on_receive</text>
+  <path d="M135 614 H457" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <text x="297.5" y="604" text-anchor="middle" font-size="20" font-weight="700" fill="#2459a8">async_disconnect</text>
+  <path d="M460 658 H138" stroke="#667e96" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#tip)"/>
+  <text x="297.5" y="648" text-anchor="middle" font-size="20" font-weight="700" fill="#057368">on_disconnected</text>
+  <text x="600" y="675" text-anchor="middle" font-size="22" font-weight="400" fill="#435873">Successful connection. The app carries signaling. Data travels through the channel.</text>
+  </g>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 728" width="1200" height="728" role="img" aria-labelledby="title">
+  <title id="title">Connection setup and NAT traversal</title>
+  <defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#667e96"/></marker></defs>
+  <rect width="1200" height="728" rx="18" fill="#fff"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif">
+  <text x="36" y="44" text-anchor="start" font-size="26" font-weight="700" fill="#435873">02   /   Connection setup and NAT traversal</text>
+  <rect x="260" y="70" width="680" height="62" rx="13" fill="#edf4ff" stroke="#2459a8" stroke-width="1.6"/>
+  <text x="600" y="109" text-anchor="middle" font-size="24" font-weight="700" fill="#2459a8">Agent   /   TraversalTaskManager</text>
+  <path d="M600 132 V171" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="368" y="174" width="464" height="90" rx="13" fill="#edf4ff" stroke="#2459a8" stroke-width="1.6"/>
+  <text x="600" y="212" text-anchor="middle" font-size="24" font-weight="700" fill="#2459a8">TraversalTask</text>
+  <text x="600" y="242" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Gather candidates and negotiate roles</text>
+  <rect x="36" y="174" width="294" height="90" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="183" y="212" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">NatCollector</text>
+  <text x="183" y="242" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Local NAT snapshot</text>
+  <rect x="870" y="174" width="294" height="90" rx="13" fill="#f0f4f9" stroke="#435873" stroke-width="1.6"/>
+  <text x="1017" y="212" text-anchor="middle" font-size="24" font-weight="700" fill="#435873">Signalling</text>
+  <text x="1017" y="242" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Exchange messages</text>
+  <path d="M330 219 H365" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <path d="M832 219 H867" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <path d="M600 264 V286 H278 V318" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <path d="M600 286 H867 V318" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="36" y="321" width="484" height="84" rx="13" fill="#e7f7f3" stroke="#057368" stroke-width="1.6"/>
+  <text x="278" y="356" text-anchor="middle" font-size="24" font-weight="700" fill="#057368">DirectConnector</text>
+  <text x="278" y="386" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Probe authorized candidates</text>
+  <rect x="570" y="321" width="594" height="84" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
+  <text x="867" y="356" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">PunchPolicy</text>
+  <text x="867" y="386" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Select a method and roles from both NAT profiles</text>
+  <path d="M867 405 V442" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <rect x="570" y="445" width="594" height="114" rx="13" fill="#fff5e5" stroke="#8c5210" stroke-width="1.6"/>
+  <text x="867" y="495" text-anchor="middle" font-size="24" font-weight="700" fill="#8c5210">PunchConnector</text>
+  <text x="867" y="525" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">PunchClient  /  PunchServer  ·  algorithms</text>
+  <path d="M278 405 V582 H600 V606" stroke="#667e96" stroke-width="2.4" fill="none" marker-end="url(#tip)"/>
+  <path d="M867 559 V582 H600" stroke="#667e96" stroke-width="2.4" fill="none"/>
+  <rect x="36" y="609" width="1128" height="88" rx="13" fill="#edf4ff" stroke="#2459a8" stroke-width="1.6"/>
+  <text x="600" y="646" text-anchor="middle" font-size="24" font-weight="700" fill="#2459a8">ConnectivityCheck   ·   Confirm / ConfirmAck</text>
+  <text x="600" y="676" text-anchor="middle" font-size="20" font-weight="400" fill="#435873">Validate reachability, confirm one path and hand TraversalResult to PeerConn</text>
+  </g>
+</svg>

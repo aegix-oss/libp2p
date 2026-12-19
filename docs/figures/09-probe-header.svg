@@ -10,8 +10,8 @@
 <line x1="550" y1="280" x2="554.78" y2="270.1" stroke="#64748b" stroke-width="2"/>
 <rect x="30" y="280" width="1040" height="155" rx="12" fill="#eef3ff" stroke="#2563eb" stroke-width="2"/>
 <text x="550" y="312.8" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="26" font-weight="bold" fill="#2563eb">按 Type 解析负载：24 字节</text>
-<text x="550" y="361.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Probe / Ack：path_id 8 + challenge / echo_challenge 16</text>
-<text x="550" y="404.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Confirm / ConfirmAck：path_id 8 + selection_nonce / echo 16</text>
+<text x="550" y="361.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Probe / Ack：pair_id 8 + challenge / echo_challenge 16</text>
+<text x="550" y="404.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Confirm / ConfirmAck：pair_id 8 + selection_nonce / echo 16</text>
 <rect x="30" y="480" width="1040" height="130" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
 <text x="550" y="510" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#e68100">完整报文 66 字节；网络字节序；严格校验类型和长度</text>
 <text x="550" y="559.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="22" font-weight="normal" fill="#202124">Token 由已认证的外部消息关联；路径验证不能代替业务身份认证</text>

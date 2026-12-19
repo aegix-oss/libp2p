@@ -1,10 +1,8 @@
 #pragma once
+#include "p2p/core/address.h"
 #include "p2p/core/shared_udp_socket.h"
 
 namespace p2p {
-
-// Resolved IP and port. Resolve host names before calling Bind.
-using Address = base::SocketAddress;
 
 // 96-bit STUN transaction ID, distinct from the 128-bit P2P TransactionId.
 using Id = std::array<std::byte, 12>;

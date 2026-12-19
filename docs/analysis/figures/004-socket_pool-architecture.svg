@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title">
+<title id="title">SocketPool · 本地编号怎样关联到同一个底层端口</title>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#16334c}.t{font-size:20px;font-weight:bold;text-anchor:middle}.s{font-size:16px;text-anchor:middle;fill:#34536d}.link{stroke:#698299;stroke-width:2;fill:none}</style>
+<rect width="1100" height="560" fill="#f8fafc" rx="18"/>
+<text x="42" y="51" font-size="26" font-weight="bold">04　SocketPool</text>
+<text x="1058" y="49" text-anchor="end" font-size="20">本地编号怎样关联到同一个底层端口</text>
+<path class="link" d="M192 184 V278 H365 M908 184 V278 H735 M550 184 V232 M192 389 V350 H908 V389 M550 323 V389"/>
+<g transform="translate(42 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">DirectConnector</text><text class="s" x="150" y="66">为本地地址申请端口</text></g>
+<g transform="translate(400 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">PunchClient</text><text class="s" x="150" y="66">为映射探测创建独立端口</text></g>
+<g transform="translate(758 94)"><rect width="300" height="91" rx="12" fill="#e1edff" stroke="#ccdae3"/><text class="t" x="150" y="36">PunchServer</text><text class="s" x="150" y="66">借用已有监听器</text></g>
+<g transform="translate(365 232)"><rect width="370" height="91" rx="12" fill="#c4efea" stroke="#ccdae3"/><text class="t" x="185" y="36">SocketPool</text><text class="s" x="185" y="66">按事务持有 Socket 引用</text></g>
+<g transform="translate(42 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">SharedUdpSocket</text><text class="s" x="150" y="66">发送时保留强引用</text></g>
+<g transform="translate(400 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">TransportChannel</text><text class="s" x="150" y="66">交付后独立持有</text></g>
+<g transform="translate(758 389)"><rect width="300" height="91" rx="12" fill="#fcebd6" stroke="#ccdae3"/><text class="t" x="150" y="36">async_stop</text><text class="s" x="150" y="66">释放借用，等待独占端口</text></g>
+<text x="550" y="528" class="s">事务内的 SocketId 从 1 开始。线上只交换 pair_id，绝不传递本地容器下标。</text>
+</svg>

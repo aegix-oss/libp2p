@@ -48,7 +48,7 @@
 <text x="880" y="845.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#202124">超时 / 不可恢复错误</text>
 <rect x="740" y="890" width="280" height="75" rx="12" fill="#fff6eb" stroke="#e68100" stroke-width="2"/>
 <text x="880" y="913" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="25" font-weight="bold" fill="#e68100">Cancelled</text>
-<text x="880" y="945.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#202124">取消 / StopAsync</text>
+<text x="880" y="945.6" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="17" font-weight="normal" fill="#202124">取消 / async_stop</text>
 <line x1="810" y1="765" x2="810" y2="790" stroke="#dc2626" stroke-width="2"/>
 <line x1="810" y1="790" x2="805.22" y2="780.1" stroke="#dc2626" stroke-width="2"/>
 <line x1="810" y1="790" x2="814.78" y2="780.1" stroke="#dc2626" stroke-width="2"/>

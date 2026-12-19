@@ -75,6 +75,9 @@ struct TransactionTag;
 using PeerId = ByteId<PeerTag, 32>;
 // 16-byte traversal transaction ID. STUN uses a separate 12-byte Id.
 using TransactionId = ByteId<TransactionTag, 16>;
+// Correlates UDP and signalling traffic without authenticating the peer.
+using Challenge = ByteId<struct ChallengeTag, 16>;
+using SessionToken = ByteId<struct SessionTag, 16>;
 
 // Process-local handle with a distinct type for each resource category.
 template <class Tag>

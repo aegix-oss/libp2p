@@ -43,7 +43,7 @@
 <text x="500" y="694.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">Task Manager</text>
 <text x="500" y="728.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">Timeout / Retry</text>
 <rect x="660" y="670" width="300" height="90" rx="12" fill="#eaf7ef" stroke="#10a64a" stroke-width="2"/>
-<text x="810" y="694.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">PathValidator</text>
+<text x="810" y="694.4" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="23" font-weight="normal" fill="#202124">PunchValidator</text>
 <text x="810" y="728.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei UI,Noto Sans SC,sans-serif" font-size="19" font-weight="normal" fill="#202124">双向验证 / 候选确认</text>
 <line x1="500" y1="365" x2="500" y2="400" stroke="#64748b" stroke-width="2"/>
 <line x1="500" y1="790" x2="500" y2="830" stroke="#64748b" stroke-width="2"/>

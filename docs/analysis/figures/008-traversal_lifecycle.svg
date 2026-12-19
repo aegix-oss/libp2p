@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="686" viewBox="0 0 1080 686" role="img" aria-labelledby="title desc">
+<title id="title">从路由预留到通道交付</title>
+<desc id="desc">Prepare 先创建通道，Run 在回调后作最终判断。成功和失败的资源处理在停止池之前分流。</desc>
+<defs>
+<marker id="a0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#244E9B" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#066C66" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#8D4A0B" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#6D4294" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#485B72" d="M0 0L8 4L0 8Z"/></marker>
+<marker id="a5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path fill="#A23939" d="M0 0L8 4L0 8Z"/></marker>
+</defs>
+<rect width="1080" height="686" fill="#fff"/>
+<g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="24" y="18" width="92" height="40" rx="12" fill="#244E9B" stroke="none" stroke-width="1.5"/>
+<text x="70" y="45" font-size="21" font-weight="700" fill="white" text-anchor="middle">M3 · 08</text>
+<text x="138" y="48" fill="#244E9B" font-size="28" font-weight="700" text-anchor="start">从路由预留到通道交付</text>
+<rect x="29" y="90" width="270" height="82" rx="12" fill="#EDF3FF" stroke="#244E9B" stroke-width="1.5"/>
+<text x="164" y="122" fill="#244E9B" font-size="22" font-weight="650" text-anchor="middle">Prepare</text>
+<text x="164" y="152" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">创建路由并持有 pending</text>
+<rect x="407" y="90" width="266" height="82" rx="12" fill="#EDF3FF" stroke="#244E9B" stroke-width="1.5"/>
+<text x="540" y="122" fill="#244E9B" font-size="22" font-weight="650" text-anchor="middle">Run</text>
+<text x="540" y="152" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">确认有效且仍存活</text>
+<rect x="781" y="90" width="270" height="82" rx="12" fill="#FFF3DB" stroke="#8D4A0B" stroke-width="1.5"/>
+<text x="916" y="122" fill="#8D4A0B" font-size="22" font-weight="650" text-anchor="middle">PathReady 回调</text>
+<text x="916" y="152" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">允许同步 Cancel</text>
+<path d="M299 131H403" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<path d="M673 131H777" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<rect x="29" y="262" width="270" height="82" rx="12" fill="#FDEDEE" stroke="#A23939" stroke-width="1.5"/>
+<text x="164" y="294" fill="#A23939" font-size="22" font-weight="650" text-anchor="middle">回滚</text>
+<text x="164" y="324" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">释放 pending 和暂存</text>
+<rect x="407" y="262" width="266" height="82" rx="12" fill="#FFF3DB" stroke="#8D4A0B" stroke-width="1.5"/>
+<text x="540" y="294" fill="#8D4A0B" font-size="22" font-weight="650" text-anchor="middle">最终裁决</text>
+<text x="540" y="324" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">在回调后重新检查 live</text>
+<rect x="781" y="262" width="270" height="82" rx="12" fill="#E3F6F2" stroke="#066C66" stroke-width="1.5"/>
+<text x="916" y="294" fill="#066C66" font-size="22" font-weight="650" text-anchor="middle">Finish → Publish</text>
+<text x="916" y="324" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">移交通道和关闭事件</text>
+<path d="M916 172V209H540V258" fill="none" stroke="#8D4A0B" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a2)"/>
+<path d="M540 172V188H166V258" fill="none" stroke="#A23939" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a5)"/>
+<text x="237" y="226" fill="#A23939" font-size="18" font-weight="400" text-anchor="middle">未确认或失败</text>
+<path d="M407 303H303" fill="none" stroke="#A23939" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a5)"/>
+<text x="353" y="287" fill="#A23939" font-size="16" font-weight="400" text-anchor="middle">已取消</text>
+<path d="M673 303H777" fill="none" stroke="#066C66" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a1)"/>
+<text x="727" y="287" fill="#066C66" font-size="17" font-weight="400" text-anchor="middle">成功</text>
+<rect x="29" y="442" width="270" height="82" rx="12" fill="#FDEDEE" stroke="#A23939" stroke-width="1.5"/>
+<text x="164" y="474" fill="#A23939" font-size="22" font-weight="650" text-anchor="middle">async_stop({})</text>
+<text x="164" y="504" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">等待独占端口关闭</text>
+<rect x="407" y="442" width="266" height="82" rx="12" fill="#EDF3FF" stroke="#244E9B" stroke-width="1.5"/>
+<text x="540" y="474" fill="#244E9B" font-size="22" font-weight="650" text-anchor="middle">FinishTask</text>
+<text x="540" y="504" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">最后一个任务解除停止等待</text>
+<rect x="781" y="442" width="270" height="82" rx="12" fill="#E3F6F2" stroke="#066C66" stroke-width="1.5"/>
+<text x="916" y="474" fill="#066C66" font-size="22" font-weight="650" text-anchor="middle">async_stop(winner)</text>
+<text x="916" y="504" fill="#485B72" font-size="18" font-weight="400" text-anchor="middle">等待独占落选端口关闭</text>
+<path d="M164 344V438" fill="none" stroke="#A23939" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a5)"/>
+<path d="M916 344V438" fill="none" stroke="#066C66" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a1)"/>
+<text x="164" y="398" fill="#A23939" font-size="18" font-weight="400" text-anchor="middle">on_failed</text>
+<text x="916" y="398" fill="#066C66" font-size="18" font-weight="400" text-anchor="middle">on_traversal_succeeded</text>
+<path d="M299 483H403" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<path d="M781 483H677" fill="none" stroke="#485B72" stroke-width="2.25" stroke-linejoin="round" marker-end="url(#a4)"/>
+<rect x="24" y="583" width="1032" height="50" rx="12" fill="#F3F6FA" stroke="none" stroke-width="1.5"/>
+<text x="540" y="615" fill="#485B72" font-size="19" font-weight="500" text-anchor="middle">业务另行等待 channel-&gt;async_close() 和 socket_closed。async_stop 只等待 Agent 管理的任务。</text>
+</g>
+</svg>

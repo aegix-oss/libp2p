@@ -179,7 +179,7 @@ coro::Task<NatDetectionResult> DetectNatType(SharedUdpSocket::Ptr s,
 }
 ```
 
-`Probe` 是一个[可调用对象类型](../../p2p/nat/nat_detector.h#L159)。闭包按值保存同一个 `s` 和首轮等待时间 `ms`，每次调用 `ask` 都把它们传给 `Bind`。代码只移动了目标向量和可调用对象，没有为每台服务重新绑定端口。否则端口变化可能来自本机换了 Socket，无法归因于访问目标变化。
+`Probe` 是一个[可调用对象类型](../../p2p/nat/nat_detector.h#L35)。闭包按值保存同一个 `s` 和首轮等待时间 `ms`，每次调用 `ask` 都把它们传给 `Bind`。代码只移动了目标向量和可调用对象，没有为每台服务重新绑定端口。否则端口变化可能来自本机换了 Socket，无法归因于访问目标变化。
 
 把 `ask(t, change, expected)` 读成一句话就容易理解后面的协议流程。**把请求发给 t，要求服务器按 change 换源，成功响应只接受 expected 发来的匹配报文。** 普通请求的第一个和第三个参数相同，过滤测试中它们可以不同。
 
@@ -223,7 +223,7 @@ coro::Task<NatDetectionResult> ProbeNatBehavior(std::vector<Address> input,
 
 这里有两类顺序。结果按输入顺序保存，网络请求则分两个阶段并发执行。代码中的 `coro` 是 `base::coro` 的命名空间别名。
 
-- `resize` 一次性分配所有 [StunProbeResult](../../p2p/nat/nat_detector.h#L165)。协程拿到的是对应槽位的引用。回包先后顺序不改变行号，超时的行也不会挤掉下一行。
+- `resize` 一次性分配所有 [StunProbeResult](../../p2p/nat/nat_detector.h#L39)。协程拿到的是对应槽位的引用。回包先后顺序不改变行号，超时的行也不会挤掉下一行。
 - `probe.nat_info = result.nat_info` 是一次复制。各行继承相同的开始时间和网络代次，各自修改自己的 `NatInfo`。直到 `Summarize` 才把它们合到一起。
 - 第一处 `allOf` 等所有过滤测试结束。假设要验证尚未联系过的 B:q 能否回包，若另一个协程先向 B:q 发包，NAT 可能已经放行它。此时收到回复就无法说明原来的过滤条件。
 - 第二处 `allOf` 保证所有映射测试和必要的复核已经结束。若提前汇总，稍后被撤销的映射就可能进入分类。
@@ -1261,6 +1261,8 @@ void ApplyExtra(NatDetectionResult& s, const Reply& extra) {
 
 ## 8. 类型判定：`NatInfo::nat_type()` 如何选择返回值
 
+先在 [nat_types.h](../../p2p/nat/nat_types.h) 对照 `NatType`、映射行为和 `NatInfo` 的定义。[nat_detector.h](../../p2p/nat/nat_detector.h) 保留探测、结果和缓存接口。分类结果怎样用于选择打洞角色，见 [006](006-traversal_signaling_cn.md)。
+
 [PrintSummary](../../examples/nat_detect/main.cc#L272) 打印 `n.Type()` 时，[Type()](../../p2p/nat/nat_detector.cc#L54) 先调用 `nat_type()`，再将枚举转换为字符串。`NatInfo` 没有保存一个需要手动刷新的分类字符串。若程序在 `ApplyExtra` 前后分别调用 `nat_type()`，两次结果可能不同。
 
 ### 8.1 目的相关映射：端口方向如何区分三种 Symmetric 类型
@@ -1502,4 +1504,4 @@ for (const p2p::StunProbeResult& probe : result.probe_results) {
 
 如需继续使用探测时的端口，保留业务 Socket。demo 在检测结束后释放自己的主 Socket 并等待排空，只留下可打印的值。另开同端口 Socket 并不能保证仍有原来的映射。
 
-[NatCache::Store](../../p2p/nat/nat_detector.h#L146) 保存 `NatInfo` 的副本和 Socket 弱引用。[Lookup](../../p2p/nat/nat_detector.cc#L127) 要求同一个仍存活的对象、相同的非零网络代次、有效映射，以及 `detected_at ≤ now < detected_at + ttl`。时间从采样开始计算。demo 省略 `NetworkId` 使用默认零值，不会让这次结果命中业务缓存。
+[NatCache::Store](../../p2p/nat/nat_detector.h#L20) 保存 `NatInfo` 的副本和 Socket 弱引用。[Lookup](../../p2p/nat/nat_detector.cc#L127) 要求同一个仍存活的对象、相同的非零网络代次、有效映射，以及 `detected_at ≤ now < detected_at + ttl`。时间从采样开始计算。demo 省略 `NetworkId` 使用默认零值，不会让这次结果命中业务缓存。
